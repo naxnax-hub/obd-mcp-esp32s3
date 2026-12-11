@@ -1,0 +1,206 @@
+# OBD-MCP — DIY OBD-II / ISO-TP / UDS адаптер с нативным MCP-сервером на ESP32-S3
+
+Открытый проект DIY-адаптера автомобильной диагностики на базе **Seeed Studio XIAO ESP32S3** и CAN-FD контроллера **MCP2518FD + ATA6560** с **нативным сервером Model Context Protocol (MCP)** прямо на микроконтроллере.
+
+Адаптер позволяет напрямую подключать AI-ассистентов и MCP-клиенты (Claude Desktop, Cursor, VS Code, Antigravity, MCP Inspector и др.) к автомобилю **без промежуточного ELM327-моста**, как по **USB-C (NDJSON / stdio)**, так и по **Wi-Fi (Streamable HTTP `POST /mcp`)**.
+
+> [!IMPORTANT]
+> **Статус прошивки — Этап 1 (строгий Read-Only + встроенный симулятор):**
+> На уровне CAN-драйвера действует жёсткий белый список исходящих CAN ID и только сервисов чтения. Любые команды записи, сброса DTC или управления исполнительными механизмами аппаратно-программно заблокированы. Прошивка проверена на реальном железе (`XIAO ESP32S3 + MCP2518FD 20 МГц`).
+
+---
+
+## Возможности
+
+* **Автоматическая самодиагностика при старте:**
+  * Проверка SPI-связи с `MCP2518FD` через чтение регистра `OSC (0xE00)` (`0x00000460`, `OSCRDY = 1`) и `DEVID (0xE24)`.
+  * Автоматическое измерение частоты кварца (`20` или `40 МГц`, а также `4 МГц × 10 PLL`) через встроенный 32-битный счётчик времени `CiTBC (0x010)` / `CiTSCON (0x014)` ровно за 20 мс и автоматическая настройка `ACAN2517FDSettings`.
+* **Автоматическое переключение USB-C ↔ Wi-Fi (`AUTO_USB_PRIORITY`):**
+  * **Подключён USB-C к компьютеру:** аппаратный детектор SOF-кадров ESP32-S3 (`USB_SERIAL_JTAG_FRAM_NUM_REG`) полностью выключает Wi-Fi (`WiFi.mode(WIFI_OFF)`) и включает нативный **MCP over USB-Serial (NDJSON JSON-RPC 2.0)** с чистым `Serial`.
+  * **Питание от 12 В OBD без USB-C:** автоматически включается Wi-Fi — подключение в `WIFI_STA` к точке доступа ноутбука (таймаут 10 с), при неудаче — собственная точка доступа **`OBD-MCP`** (`192.168.4.1`), mDNS **`http://obd-mcp.local`**, веб-дашборд `GET /` и MCP `POST /mcp`.
+  * **Горячее переключение:** при питании от 12 В выдергивание USB-C поднимает Wi-Fi через ~2.5 с; повторное подключение USB-C выключает Wi-Fi и возвращает USB-MCP.
+* **Транспорт ISO-TP (`ISO 15765-2`):**
+  * Single Frame TX/RX, обработка UDS `0x7F xx 0x78` (ResponsePending), приём многокадровых ответов (`First Frame` → автоматический `Flow Control 0x30` на физический адрес ECU → сборка `Consecutive Frames` с контролем порядкового номера `SN`).
+* **Профиль 2017 Toyota Yaris Hybrid (XP130 / NHP130):**
+  * Классический `CAN 2.0B` на 500 кбит/с, стандартные OBD-II `Mode 0x01 / 0x03 / 0x07 / 0x09` + фирменные расширенные запросы Toyota `Mode 0x21` к HV ECU (`0x7E2 → 0x7EA`), ECM (`0x7E0 → 0x7E8`), ABS/VSC (`0x7B0`), Combination Meter (`0x7C0`).
+  * Встроенный **реалистичный симулятор Yaris Hybrid** (включён по умолчанию для тестов на столе без машины), генерирующий настоящие 8-байтовые CAN-кадры с многокадровой ISO-TP сегментацией.
+* **Перспектива CAN-FD / UDS и Этапа 2 (`WriteManager`):**
+  * `CanDriver` и `IsoTpTransport` уже готовы к `CAN-FD (500 кбит/с / 2 Мбит/с)` и `UDS (ISO 14229)` для автомобилей 2023–2026 годов.
+  * Архитектурный модуль `WriteManager` подготовлен под будущие сервисные процедуры Toyota (`Mode 0x04`, `0x30`, `0x31`) с тремя предохранителями: возврат в `READ_ONLY` при каждом включении питания, временная разблокировка по таймеру и локальная проверка внутри ESP32 `PID 0x0D == 0 км/ч`.
+
+---
+
+## Быстрая схема сборки и пайки
+
+Подробная пошаговая инструкция с BOM, фото-логикой перемычек, схемой защиты питания и чек-листом прозвонки мультиметром вынесена в отдельный документ:
+👉 **[Полное руководство по сборке и пайке (`docs/HARDWARE_BUILD_GUIDE.md`)](docs/HARDWARE_BUILD_GUIDE.md)**
+
+### Архитектура питания и шин
+
+```mermaid
+flowchart LR
+    OBD16["OBD-II Pin 16 (+12 V)"] --> FUSE["Предохранитель 1 A"]
+    FUSE --> DCDC["DC-DC Buck (5.15 V)"]
+    DCDC -->|"напрямую 5.15 V"| CAN5V["MCP2518FD + ATA6560 (5V)"]
+    DCDC -->|"SS24 (катодом к МК)"| XIAOV["XIAO ESP32S3 VUSB (5V)"]
+    XIAO3V["XIAO ESP32S3 3V3"] -->|"логика SPI 3.3 V"| CAN3V["MCP2518FD (3V3)"]
+    OBDGND["OBD-II Pin 4 + Pin 5"] --> GND["Общая шина GND (DC-DC, XIAO, CAN G)"]
+    OBD6["OBD-II Pin 6 (CAN-H)"] <-->|"витая пара"| CANH["CAN-модуль H"]
+    OBD14["OBD-II Pin 14 (CAN-L)"] <-->|"витая пара"| CANL["CAN-модуль L"]
+```
+
+### Таблица пайки SPI (`XIAO ESP32S3 ↔ MCP2518FD`)
+
+| XIAO ESP32S3 (шелкография) | ESP32-S3 GPIO | Модуль MCP2518FD | Назначение |
+| :--- | :--- | :--- | :--- |
+| **`D3`** | `GPIO 4` | **`nCS` (CS)** | Chip Select SPI |
+| **`D10` (`MOSI`)** | `GPIO 9` | **`SDI` (MOSI)** | Данные от МК к MCP2518FD |
+| **`D9` (`MISO`)** | `GPIO 8` | **`SDO` (MISO)** | Данные от MCP2518FD к МК |
+| **`D8` (`SCK`)** | `GPIO 7` | **`SCK`** | Тактирование SPI |
+| **`D1`** | `GPIO 2` | **`INT`** | Прерывание (open-drain, active-low) |
+| **`3V3`** | — | **`3V3`** | Питание 3.3 В логики SPI |
+| **`GND`** | — | **`G` / `GND`** | Общая земля с OBD Pin 4 + Pin 5 |
+
+> [!WARNING]
+> **Обязательные проверки платы CAN-модуля перед включением:**
+> 1. Перемычки **`P2`** (выбор уровня логики) и **`P3`** (терминатор 120 Ом) должны быть **разомкнуты**! В автомобильной шине OBD-II терминаторы уже установлены с завода; сопротивление между `H` и `L` на отключённом адаптере должно быть **~29 кОм**, а не 120 Ом.
+> 2. Диод Шоттки **`SS24`** между выходом DC-DC (`5.15 В`) и `VUSB` платы XIAO должен быть впаян **катодом (полосой) к XIAO ESP32S3** — это исключает обратный ток с USB-C ноутбука в схему 5 В и защищает порт компьютера при отладке.
+> 3. Выводы `INT1`, `INT0`, `CLK` на CAN-модуле не подключаются. Модуль LoRa (если шёл в комплекте с XIAO) должен быть отстёгнут.
+
+---
+
+## Структура проекта
+
+```text
+├── platformio.ini                   # Конфигурация PlatformIO (seeed_xiao_esp32s3, ACAN2517FD, ArduinoJson)
+├── include/
+│   ├── config.h                     # Распиновка, политика транспорта, регистры MCP2518FD, тайминги
+│   ├── secrets.h.example            # Шаблон Wi-Fi учётных данных (в Git)
+│   └── secrets.h                    # Ваши локальные Wi-Fi данные (в .gitignore, не попадает в Git)
+├── src/
+│   ├── main.cpp                     # Точка входа и автомат переключения USB-C ↔ Wi-Fi
+│   ├── can/CanDriver.{h,cpp}        # Проверка SPI (OSC 0xE00), замер кварца (CiTBC), ACAN2517FD
+│   ├── safety/SafetyPolicy.{h,cpp}  # Жёсткий белый список CAN ID и Read-Only сервисов
+│   ├── safety/WriteManager.{h,cpp}  # Архитектурный задел Этапа 2 (таймер, PID 0x0D == 0 км/ч)
+│   ├── transport/IsoTpTransport.{h,cpp} # ISO 15765-2 (SF, FF → авто FC 0x30 → сборка CF)
+│   ├── obd/ObdProtocol.{h,cpp}      # Mode 01, DTC Mode 03/07, Toyota Yaris Hybrid Mode 0x21
+│   ├── sim/YarisSimulator.{h,cpp}   # Симулятор 2017 Toyota Yaris Hybrid (XP130) с реальным ISO-TP
+│   ├── net/WifiManager.{h,cpp}      # STA (10 с) → AP "OBD-MCP" (192.168.4.1) + mDNS + stop()
+│   ├── net/UsbHostDetector.{h,cpp}  # Детектор USB-хоста по SOF-счётчику ESP32-S3
+│   ├── util/Logger.{h,cpp}          # Управляемый Serial-логгер (отключается в режиме USB-MCP)
+│   └── web/
+│       ├── StatusPage.{h,cpp}       # HTML-дашборд GET / и JSON GET /api/status
+│       ├── McpServer.{h,cpp}        # Единый JSON-RPC 2.0 движок + Streamable HTTP POST /mcp
+│       └── UsbMcpTransport.{h,cpp}  # Построчный MCP (NDJSON) поверх USB-C Serial
+├── tools/
+│   └── usb_mcp_bridge.py            # Лёгкий stdio ↔ COM мостик для подключения USB-C к MCP-клиенту
+└── docs/
+    ├── HARDWARE_BUILD_GUIDE.md      # Подробное руководство по сборке, пайке и проверке питания
+    └── MCP_API_REFERENCE.md         # Спецификация MCP-инструментов, примеры JSON-RPC и план Этапа 2
+```
+
+---
+
+## Сборка и прошивка (PlatformIO)
+
+### 1. Подготовка учётных данных Wi-Fi
+Скопируйте шаблон `include/secrets.h.example` в `include/secrets.h` и впишите SSID и пароль точки доступа (Hotspot) вашего ноутбука:
+
+```cpp
+// include/secrets.h (игнорируется .gitignore)
+#define WIFI_STA_SSID     "YOUR_HOTSPOT_SSID"
+#define WIFI_STA_PASSWORD "YOUR_HOTSPOT_PASSWORD"
+```
+
+*(Если файл `include/secrets.h` не создан, прошивка всё равно соберётся за счёт `#if __has_include("secrets.h")` и в Wi-Fi режиме автоматически поднимет собственную точку доступа `OBD-MCP` на `192.168.4.1`.)*
+
+### 2. Установка зависимостей и прошивка
+Установите [PlatformIO IDE (VS Code)](https://platformio.org/) или PlatformIO CLI (`pip install platformio`), подключите **XIAO ESP32S3** по USB-C и выполните:
+
+```bash
+pio run -t upload
+```
+
+> [!TIP]
+> **Если XIAO ESP32S3 не видится или не входит в загрузчик:**
+> Зажмите кнопку **`B` (BOOT)** на плате, кратко нажмите **`R` (RESET)** (или воткните USB-C с зажатой `B`), затем отпустите `B` и повторите `pio run -t upload`. После окончания прошивки нажмите один раз **`R` (RESET)** или переподключите USB-C, чтобы выйти из ROM-загрузчика в рабочую прошивку.
+
+---
+
+## Проверка на столе и подключение к MCP-клиенту
+
+### Вариант А: Подключение по USB-C (Wi-Fi выключен автоматически)
+
+1. **Быстрая ручная проверка SPI и кварца (без MCP-клиента):**
+   Откройте Serial Monitor (`115200`, окончание строки `LF`), введите `status` и нажмите `Enter`. Плата ответит JSON-структурой с реальной диагностикой:
+   * `"spi": { "ok": true, "osc_register_0xE00": "0x00000460", "osc_ready": true }`
+   * `"crystal": { "detected": "20 MHz", "measured_mhz": 20 }` *(или `40 MHz`)*
+   * `"can": { "initialized": true, "status": "READY (CAN 2.0B 500 kbps, 20 MHz)" }`
+   * `"active_transport": "USB_SERIAL_MCP"`, `"wifi_enabled": false`.
+
+2. **Подключение к MCP-клиенту через `tools/usb_mcp_bridge.py`:**
+   Установите `pyserial`:
+   ```bash
+   pip install pyserial
+   ```
+   Добавьте сервер в конфиг MCP-клиента (скрипт сам находит XIAO ESP32S3 по VID `0x303A` и открывает порт с `DTR=True, RTS=False` без сброса платы):
+   ```json
+   {
+     "mcpServers": {
+       "obd-yaris-usb": {
+         "command": "python",
+         "args": ["<ПОЛНЫЙ_ПУТЬ_К_РЕПО>/tools/usb_mcp_bridge.py"]
+       }
+     }
+   }
+   ```
+
+### Вариант Б: Беспроводной режим по Wi-Fi (питание 12 В OBD без USB-C)
+
+1. Включите на ноутбуке мобильный Hotspot с SSID и паролем из `include/secrets.h` (либо не включайте — через 10 с адаптер сам создаст точку доступа **`OBD-MCP`**, пароль `obdmcp2026`, IP `192.168.4.1`).
+2. Подайте питание `12 В` на разъём OBD-II **без кабеля USB-C** (или отсоедините USB-C — через 2.5 с Wi-Fi запустится автоматически).
+3. Откройте веб-страницу статуса: `http://obd-mcp.local/` (или `http://192.168.4.1/`).
+4. Подключите MCP-клиент по Streamable HTTP:
+   ```json
+   {
+     "mcpServers": {
+       "obd-yaris-wifi": {
+         "type": "http",
+         "url": "http://obd-mcp.local/mcp"
+       }
+     }
+   }
+   ```
+
+*(Если хотите одновременно использовать Wi-Fi `http://obd-mcp.local/` и смотреть текстовые логи по USB-C, поменяйте `kTransportPolicy` в `include/config.h` на `TransportPolicy::WIFI_ONLY`.)*
+
+---
+
+## Доступные MCP-инструменты (Этап 1)
+
+Подробные схемы аргументов и примеры JSON-RPC: **[`docs/MCP_API_REFERENCE.md`](docs/MCP_API_REFERENCE.md)**
+
+| Инструмент | Назначение |
+| :--- | :--- |
+| `get_adapter_status` | Статус SPI (`OSC 0xE00`), измеренная частота кварца (`CiTBC`), состояние CAN (`REC`/`TEC`), режим безопасности (`READ_ONLY`), активный транспорт (USB/Wi-Fi), IP и счётчик заблокированных кадров |
+| `set_simulation_mode` | Переключение между встроенным симулятором Yaris Hybrid (`true`, по умолчанию) и живой CAN-шиной автомобиля (`false`) |
+| `get_yaris_hybrid_status` | Опрос HV ECU (`0x7E2 → 0x7EA`, `Mode 0x21` по многокадровому ISO-TP): SOC ВВБ, напряжения 10 NiMH блоков, разброс `delta V`, температуры ВВБ и инвертора, напряжение 12 В АКБ |
+| `read_obd_pid` | Чтение стандартного OBD-II PID `Mode 0x01` (например `0x05`, `0x0C`, `0x0D`, `0x42`, `0x5B`) |
+| `read_dtcs` | Чтение активных (`Mode 0x03`) и ожидающих (`Mode 0x07`) кодов ошибок с ECM (`0x7E0`) и HV ECU (`0x7E2`) |
+| `query_isotp_readonly` | Произвольный Read-Only ISO-TP запрос с автоприёмом многокадровых ответов (`FF → FC 0x30 → CF`) и строгой проверкой белого списка ID и сервисов |
+
+---
+
+## Безопасность
+
+* При каждом включении адаптер стартует в **`READ_ONLY`**.
+* Проверка `SafetyPolicy::validateCanTxFrame()` выполняется на **каждом** исходящем кадре внутри `CanDriver::sendFrame()`.
+* **Разрешённые TX CAN ID:** `0x7DF`, `0x7E0–0x7E7`, `0x7B0`, `0x7C0`, `0x7C4`.
+* **Разрешённые сервисы:** `0x01`, `0x02`, `0x03`, `0x07`, `0x09`, `0x0A`, `0x19`, `0x21`, `0x22`, `0x3E` (+ ISO-TP Flow Control `0x30–0x32` исключительно на физические ECU из белого списка).
+* Попытки отправить `Mode 0x04` (сброс DTC), `Mode 0x30` (управление вентилятором), `Mode 0x31` (калибровка) или любой неразрешённый CAN ID блокируются с флагом `"blocked_by_safety": true`.
+
+---
+
+## Лицензия
+
+Проект распространяется под лицензией [MIT](LICENSE). Используйте с автомобилем на свой страх и риск — всегда начинайте тестирование с `READ_ONLY` и на неподвижном автомобиле.

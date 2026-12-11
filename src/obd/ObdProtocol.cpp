@@ -1,0 +1,415 @@
+#include "ObdProtocol.h"
+
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+
+namespace obd_mcp {
+
+ObdProtocol::ObdProtocol(IsoTpTransport& isotp, const CanDriver& can)
+    : isotp_(isotp), can_(can) {}
+
+String ObdProtocol::decodeDtcWord(uint16_t word) {
+    static constexpr char kPrefixes[4] = {'P', 'C', 'B', 'U'};
+    const char prefix = kPrefixes[(word >> 14) & 0x03U];
+    const uint8_t d1 = static_cast<uint8_t>((word >> 12) & 0x03U);
+    const uint8_t d2 = static_cast<uint8_t>((word >> 8) & 0x0FU);
+    const uint8_t d3 = static_cast<uint8_t>((word >> 4) & 0x0FU);
+    const uint8_t d4 = static_cast<uint8_t>(word & 0x0FU);
+
+    char buf[8];
+    std::snprintf(buf, sizeof(buf), "%c%u%X%X%X", prefix, d1, d2, d3, d4);
+    return String(buf);
+}
+
+String ObdProtocol::bytesToHex(const std::vector<uint8_t>& bytes) {
+    String out;
+    out.reserve(bytes.size() * 3);
+    char buf[4];
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        std::snprintf(buf, sizeof(buf), i == 0 ? "%02X" : " %02X", bytes[i]);
+        out += buf;
+    }
+    return out;
+}
+
+bool ObdProtocol::parseHexBytes(const String& hexStr, std::vector<uint8_t>& outBytes) {
+    outBytes.clear();
+    String cleaned;
+    cleaned.reserve(hexStr.length());
+
+    for (size_t i = 0; i < hexStr.length(); ++i) {
+        const char c = hexStr[i];
+        if (std::isxdigit(static_cast<unsigned char>(c))) {
+            cleaned += c;
+        } else if (c == ' ' || c == ',' || c == ':' || c == '-' || c == '\t') {
+            continue;
+        } else if ((c == 'x' || c == 'X') && (cleaned.length() % 2 == 1) &&
+                   cleaned[cleaned.length() - 1] == '0') {
+            // Support "0x21 0x81" style tokens by stripping the leading "0" before 'x'
+            cleaned.remove(cleaned.length() - 1);
+        } else {
+            return false;
+        }
+    }
+
+    if (cleaned.length() == 0 || (cleaned.length() % 2) != 0) {
+        return false;
+    }
+
+    outBytes.reserve(cleaned.length() / 2);
+    for (size_t i = 0; i < cleaned.length(); i += 2) {
+        char pair[3] = {cleaned[i], cleaned[i + 1], '\0'};
+        outBytes.push_back(static_cast<uint8_t>(std::strtoul(pair, nullptr, 16)));
+    }
+    return true;
+}
+
+void ObdProtocol::decodeKnownMode01Pid(ObdPidReading& r, const uint8_t* d, size_t len) {
+    if (len < 1) {
+        r.name = "Unknown PID";
+        return;
+    }
+    const uint8_t A = d[0];
+    const uint8_t B = (len >= 2) ? d[1] : 0;
+
+    switch (r.pid) {
+        case 0x04:
+            r.name = "Calculated Engine Load";
+            r.unit = "%";
+            r.value = (A * 100.0f) / 255.0f;
+            r.hasNumericValue = true;
+            break;
+        case 0x05:
+            r.name = "Engine Coolant Temperature";
+            r.unit = "C";
+            r.value = static_cast<float>(A) - 40.0f;
+            r.hasNumericValue = true;
+            break;
+        case 0x0B:
+            r.name = "Intake Manifold Absolute Pressure";
+            r.unit = "kPa";
+            r.value = static_cast<float>(A);
+            r.hasNumericValue = true;
+            break;
+        case 0x0C:
+            r.name = "Engine RPM";
+            r.unit = "rpm";
+            if (len >= 2) {
+                r.value = static_cast<float>((static_cast<uint16_t>(A) << 8) | B) / 4.0f;
+                r.hasNumericValue = true;
+            }
+            break;
+        case 0x0D:
+            r.name = "Vehicle Speed";
+            r.unit = "km/h";
+            r.value = static_cast<float>(A);
+            r.hasNumericValue = true;
+            break;
+        case 0x0F:
+            r.name = "Intake Air Temperature";
+            r.unit = "C";
+            r.value = static_cast<float>(A) - 40.0f;
+            r.hasNumericValue = true;
+            break;
+        case 0x10:
+            r.name = "MAF Air Flow Rate";
+            r.unit = "g/s";
+            if (len >= 2) {
+                r.value = static_cast<float>((static_cast<uint16_t>(A) << 8) | B) / 100.0f;
+                r.hasNumericValue = true;
+            }
+            break;
+        case 0x11:
+            r.name = "Throttle Position";
+            r.unit = "%";
+            r.value = (A * 100.0f) / 255.0f;
+            r.hasNumericValue = true;
+            break;
+        case 0x1F:
+            r.name = "Run Time Since Engine Start";
+            r.unit = "s";
+            if (len >= 2) {
+                r.value = static_cast<float>((static_cast<uint16_t>(A) << 8) | B);
+                r.hasNumericValue = true;
+            }
+            break;
+        case 0x2F:
+            r.name = "Fuel Tank Level Input";
+            r.unit = "%";
+            r.value = (A * 100.0f) / 255.0f;
+            r.hasNumericValue = true;
+            break;
+        case 0x42:
+            r.name = "Control Module Voltage";
+            r.unit = "V";
+            if (len >= 2) {
+                r.value = static_cast<float>((static_cast<uint16_t>(A) << 8) | B) / 1000.0f;
+                r.hasNumericValue = true;
+            }
+            break;
+        case 0x46:
+            r.name = "Ambient Air Temperature";
+            r.unit = "C";
+            r.value = static_cast<float>(A) - 40.0f;
+            r.hasNumericValue = true;
+            break;
+        case 0x5B:
+            r.name = "Hybrid Battery Pack Remaining Life (SOC)";
+            r.unit = "%";
+            r.value = (A * 100.0f) / 255.0f;
+            r.hasNumericValue = true;
+            break;
+        default: {
+            char buf[24];
+            std::snprintf(buf, sizeof(buf), "OBD-II Mode 01 PID 0x%02X", r.pid);
+            r.name = buf;
+            r.unit = "raw";
+            r.hasNumericValue = false;
+            break;
+        }
+    }
+}
+
+ObdPidReading ObdProtocol::readMode01Pid(uint8_t pid, uint32_t txId) {
+    ObdPidReading reading;
+    reading.txId = txId;
+    reading.pid = pid;
+
+    const uint8_t req[2] = {0x01, pid};
+    const IsoTpResponse resp = isotp_.transceive(txId, 0, req, sizeof(req));
+    reading.blockedBySafety = resp.blockedBySafety;
+    reading.rxId = resp.rxCanId;
+    reading.framesReceived = resp.framesReceived;
+
+    if (!resp.ok) {
+        reading.error = resp.error;
+        return reading;
+    }
+    if (resp.payload.size() < 3 || resp.payload[0] != 0x41 || resp.payload[1] != pid) {
+        reading.error = "Unexpected Mode 0x01 response format";
+        reading.rawBytes = resp.payload;
+        return reading;
+    }
+
+    reading.rawBytes.assign(resp.payload.begin() + 2, resp.payload.end());
+    decodeKnownMode01Pid(reading, reading.rawBytes.data(), reading.rawBytes.size());
+    reading.ok = true;
+    return reading;
+}
+
+bool ObdProtocol::scanEcuDtcs(uint32_t txId,
+                              const char* ecuName,
+                              uint8_t mode,
+                              const char* category,
+                              std::vector<DtcEntry>& outList) {
+    const uint8_t req[1] = {mode};
+    const IsoTpResponse resp = isotp_.transceive(txId, txId + 0x08UL, req, sizeof(req));
+    if (!resp.ok || resp.payload.empty()) {
+        return false;
+    }
+    const uint8_t expectedPosSid = static_cast<uint8_t>(mode + 0x40U);
+    if (resp.payload[0] != expectedPosSid) {
+        return false;
+    }
+
+    // ISO 15765-4 CAN format: [0x43/0x47, numDtcs, hi1, lo1, hi2, lo2, ...]
+    if (resp.payload.size() < 2) {
+        return true;
+    }
+    const uint8_t declaredCount = resp.payload[1];
+    size_t idx = 2;
+    uint8_t parsed = 0;
+
+    while ((idx + 1) < resp.payload.size() && parsed < declaredCount) {
+        const uint16_t word =
+            (static_cast<uint16_t>(resp.payload[idx]) << 8) | resp.payload[idx + 1];
+        idx += 2;
+        ++parsed;
+        if (word == 0x0000U) {
+            continue;
+        }
+        DtcEntry entry;
+        entry.code = decodeDtcWord(word);
+        entry.category = category;
+        entry.ecuName = ecuName;
+        entry.rxCanId = resp.rxCanId;
+        entry.rawWord = word;
+        outList.push_back(entry);
+    }
+    return true;
+}
+
+DtcScanResult ObdProtocol::readDtcs() {
+    DtcScanResult res;
+    struct TargetEcu {
+        uint32_t txId;
+        const char* name;
+    };
+    static constexpr TargetEcu kTargets[] = {
+        {0x7E0UL, "ECM"},
+        {0x7E2UL, "HV_ECU"}
+    };
+
+    for (const auto& ecu : kTargets) {
+        bool responded = false;
+        if (scanEcuDtcs(ecu.txId, ecu.name, 0x03, "active", res.activeDtcs)) {
+            responded = true;
+        }
+        if (scanEcuDtcs(ecu.txId, ecu.name, 0x07, "pending", res.pendingDtcs)) {
+            responded = true;
+        }
+        if (responded) {
+            ++res.ecusResponded;
+        }
+    }
+
+    res.ok = (res.ecusResponded > 0);
+    if (!res.ok) {
+        res.error = "No ECU responded to Mode 0x03 / 0x07 DTC queries";
+    }
+    return res;
+}
+
+YarisHybridStatus ObdProtocol::readYarisHybridStatus() {
+    YarisHybridStatus st;
+    st.simulationMode = can_.isSimulationMode();
+
+    constexpr uint32_t kHvTx = 0x7E2UL;
+    constexpr uint32_t kHvRx = 0x7EAUL;
+
+    // 1. Mode 0x21 PID 0x81 — 10 NiMH Block Voltages (Multi-frame ISO-TP: 22 bytes)
+    {
+        const uint8_t req[2] = {0x21, 0x81};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 22 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x81) {
+            st.hasBlockVoltages = true;
+            st.packVoltageV = 0.0f;
+            st.minBlockV = 999.0f;
+            st.maxBlockV = 0.0f;
+
+            for (int i = 0; i < 10; ++i) {
+                const size_t pos = 2 + static_cast<size_t>(i * 2);
+                const uint16_t raw =
+                    (static_cast<uint16_t>(resp.payload[pos]) << 8) | resp.payload[pos + 1];
+                const float volts = (static_cast<float>(raw) * 79.99f) / 65535.0f;
+                st.blockVoltagesV[i] = volts;
+                st.packVoltageV += volts;
+                if (volts < st.minBlockV) {
+                    st.minBlockV = volts;
+                    st.minBlockNumber = static_cast<uint8_t>(i + 1);
+                }
+                if (volts > st.maxBlockV) {
+                    st.maxBlockV = volts;
+                    st.maxBlockNumber = static_cast<uint8_t>(i + 1);
+                }
+            }
+            st.voltageSpreadV = st.maxBlockV - st.minBlockV;
+        }
+    }
+
+    // 2. Mode 0x21 PID 0x98 — HV Battery Pack Current & SOC (Multi-frame ISO-TP)
+    {
+        const uint8_t req[2] = {0x21, 0x98};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 5 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x98) {
+            const uint16_t currRaw =
+                (static_cast<uint16_t>(resp.payload[2]) << 8) | resp.payload[3];
+            st.packCurrentA = (static_cast<float>(currRaw) / 100.0f) - 327.68f;
+            st.hasPackCurrent = true;
+            st.socPercent = (static_cast<float>(resp.payload[4]) * 100.0f) / 255.0f;
+            st.hasSoc = true;
+        }
+    }
+
+    // Fallback/cross-check SOC via standard Mode 0x01 PID 0x5B on HV ECU (0x7E2)
+    if (!st.hasSoc) {
+        const ObdPidReading socPid = readMode01Pid(0x5B, kHvTx);
+        st.totalIsoTpFrames += socPid.framesReceived;
+        if (socPid.ok && socPid.hasNumericValue) {
+            st.socPercent = socPid.value;
+            st.hasSoc = true;
+        }
+    }
+
+    // 3. Mode 0x21 PID 0x87 — HV Battery Pack Temperatures (Multi-frame ISO-TP)
+    {
+        const uint8_t req[2] = {0x21, 0x87};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 10 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x87) {
+            auto decodeTemp = [&](size_t offset) -> float {
+                const uint16_t raw =
+                    (static_cast<uint16_t>(resp.payload[offset]) << 8) | resp.payload[offset + 1];
+                return ((static_cast<float>(raw) * 255.9f) / 65535.0f) - 50.0f;
+            };
+            st.batteryIntakeTempC = decodeTemp(2);
+            st.batteryTempsC[0] = decodeTemp(4);
+            st.batteryTempsC[1] = decodeTemp(6);
+            st.batteryTempsC[2] = decodeTemp(8);
+            st.hasBatteryTemps = true;
+        }
+    }
+
+    // 4. Mode 0x21 PID 0x75 — Inverter Temperatures + 12V Auxiliary Battery Voltage
+    {
+        const uint8_t req[2] = {0x21, 0x75};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 7 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x75) {
+            st.inverterMg1TempC = static_cast<float>(resp.payload[2]) - 40.0f;
+            st.inverterMg2TempC = static_cast<float>(resp.payload[3]) - 40.0f;
+            st.inverterConverterTempC = static_cast<float>(resp.payload[4]) - 40.0f;
+            st.hasInverterTemp = true;
+
+            const uint16_t auxRaw =
+                (static_cast<uint16_t>(resp.payload[5]) << 8) | resp.payload[6];
+            st.auxBattery12V = static_cast<float>(auxRaw) / 100.0f;
+            st.hasAux12V = true;
+        }
+    }
+
+    // Fallback 12V aux voltage via standard Mode 0x01 PID 0x42 (Control Module Voltage)
+    if (!st.hasAux12V) {
+        const ObdPidReading v12Pid = readMode01Pid(0x42, kHvTx);
+        st.totalIsoTpFrames += v12Pid.framesReceived;
+        if (v12Pid.ok && v12Pid.hasNumericValue) {
+            st.auxBattery12V = v12Pid.value;
+            st.hasAux12V = true;
+        }
+    }
+
+    st.ok = (st.hasBlockVoltages || st.hasSoc || st.hasInverterTemp || st.hasAux12V);
+    if (!st.ok) {
+        st.error = "HV ECU (0x7E2) did not respond to Mode 0x21/0x01 queries";
+    }
+    return st;
+}
+
+IsoTpResponse ObdProtocol::queryIsoTpReadOnly(uint32_t txId,
+                                              uint32_t expectedRxId,
+                                              const std::vector<uint8_t>& payload,
+                                              uint32_t timeoutMs) {
+    return isotp_.transceive(txId, expectedRxId, payload.data(), payload.size(), timeoutMs);
+}
+
+bool ObdProtocol::queryVehicleSpeedCallback(uint8_t& outSpeedKmh, void* ctx) {
+    if (ctx == nullptr) {
+        return false;
+    }
+    auto* self = static_cast<ObdProtocol*>(ctx);
+    const ObdPidReading speed = self->readMode01Pid(0x0D, 0x7DFUL);
+    if (!speed.ok || !speed.hasNumericValue || speed.rawBytes.empty()) {
+        return false;
+    }
+    outSpeedKmh = speed.rawBytes[0];
+    return true;
+}
+
+}  // namespace obd_mcp

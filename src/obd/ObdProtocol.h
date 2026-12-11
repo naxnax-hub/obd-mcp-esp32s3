@@ -1,0 +1,120 @@
+#pragma once
+
+#include <Arduino.h>
+#include <cstdint>
+#include <vector>
+
+#include "transport/IsoTpTransport.h"
+
+namespace obd_mcp {
+
+struct ObdPidReading {
+    bool ok = false;
+    bool blockedBySafety = false;
+    uint32_t txId = 0x7DF;
+    uint32_t rxId = 0;
+    uint8_t pid = 0;
+    String name;
+    String unit;
+    bool hasNumericValue = false;
+    float value = 0.0f;
+    std::vector<uint8_t> rawBytes;
+    uint16_t framesReceived = 0;
+    String error;
+};
+
+struct DtcEntry {
+    String code;        // e.g. "P0A7F"
+    String category;    // "active" or "pending"
+    String ecuName;     // "ECM" or "HV_ECU"
+    uint32_t rxCanId = 0;
+    uint16_t rawWord = 0;
+};
+
+struct DtcScanResult {
+    bool ok = false;
+    std::vector<DtcEntry> activeDtcs;
+    std::vector<DtcEntry> pendingDtcs;
+    uint8_t ecusResponded = 0;
+    String error;
+};
+
+struct YarisHybridStatus {
+    bool ok = false;
+    bool simulationMode = true;
+
+    // HV NiMH Battery Pack (2017 Yaris Hybrid XP130: 10 blocks / 20 modules, 144V nominal)
+    bool hasSoc = false;
+    float socPercent = 0.0f;
+
+    bool hasBlockVoltages = false;
+    float blockVoltagesV[10] = {};
+    float packVoltageV = 0.0f;
+    float minBlockV = 0.0f;
+    float maxBlockV = 0.0f;
+    float voltageSpreadV = 0.0f;
+    uint8_t minBlockNumber = 0;   // 1..10
+    uint8_t maxBlockNumber = 0;   // 1..10
+
+    bool hasPackCurrent = false;
+    float packCurrentA = 0.0f;
+
+    bool hasBatteryTemps = false;
+    float batteryIntakeTempC = 0.0f;
+    float batteryTempsC[3] = {};
+
+    bool hasInverterTemp = false;
+    float inverterMg1TempC = 0.0f;
+    float inverterMg2TempC = 0.0f;
+    float inverterConverterTempC = 0.0f;
+
+    bool hasAux12V = false;
+    float auxBattery12V = 0.0f;
+
+    uint16_t totalIsoTpFrames = 0;
+    String error;
+};
+
+// =============================================================================
+// ObdProtocol — Standard OBD-II (Mode 01/03/07) + Toyota Yaris Hybrid Mode 0x21
+// =============================================================================
+class ObdProtocol {
+public:
+    ObdProtocol(IsoTpTransport& isotp, const CanDriver& can);
+
+    // Read a single standard OBD-II Mode 0x01 PID (default TX ID = 0x7DF or physical ECU)
+    ObdPidReading readMode01Pid(uint8_t pid, uint32_t txId = 0x7DFUL);
+
+    // Read active (Mode 0x03) and pending (Mode 0x07) DTCs across ECM (0x7E0) & HV ECU (0x7E2)
+    DtcScanResult readDtcs();
+
+    // Poll 2017 Toyota Yaris Hybrid HV ECU (0x7E2 -> 0x7EA) using Mode 0x21 / Mode 0x01
+    YarisHybridStatus readYarisHybridStatus();
+
+    // Raw Read-Only ISO-TP passthrough (validated by SafetyPolicy)
+    IsoTpResponse queryIsoTpReadOnly(uint32_t txId,
+                                     uint32_t expectedRxId,
+                                     const std::vector<uint8_t>& payload,
+                                     uint32_t timeoutMs = kIsoTpDefaultTimeoutMs);
+
+    // Local ESP32 speed probe callback for Stage 2 WriteManager (PID 0x0D == 0 km/h check)
+    static bool queryVehicleSpeedCallback(uint8_t& outSpeedKmh, void* ctx);
+
+    // Formatting utilities
+    static String decodeDtcWord(uint16_t word);
+    static String bytesToHex(const std::vector<uint8_t>& bytes);
+    static bool parseHexBytes(const String& hexStr, std::vector<uint8_t>& outBytes);
+
+private:
+    void decodeKnownMode01Pid(ObdPidReading& reading, const uint8_t* data, size_t dataLen);
+    bool scanEcuDtcs(uint32_t txId,
+                     const char* ecuName,
+                     uint8_t mode,
+                     const char* category,
+                     std::vector<DtcEntry>& outList);
+
+    IsoTpTransport& isotp_;
+    const CanDriver& can_;
+};
+
+}  // namespace obd_mcp
