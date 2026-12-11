@@ -56,20 +56,48 @@ struct YarisHybridStatus {
     uint8_t minBlockNumber = 0;   // 1..10
     uint8_t maxBlockNumber = 0;   // 1..10
 
+    bool hasBlockResistances = false;
+    uint16_t blockResistancesMohm[10] = {};  // Mode 21 PID 95: 1 mOhm/LSB
+
     bool hasPackCurrent = false;
-    float packCurrentA = 0.0f;
+    float packCurrentA = 0.0f;    // Techstream convention: >0 discharging, <0 charging
+
+    bool hasPowerLimits = false;
+    float chargeLimitWinKw = 0.0f;      // Mode 21 PID 98 byte 4: (raw/2) - 64 kW
+    float dischargeLimitWoutKw = 0.0f;  // Mode 21 PID 98 byte 5: (raw/2) - 64 kW
+    float deltaSocPercent = 0.0f;       // Mode 21 PID 98 byte 6: raw * 0.5 %
+
+    bool hasSocStats = false;
+    float socAfterIgOnPercent = 0.0f;   // Mode 21 PID 98 byte 7: raw * 0.5 %
+    float socMaxPercent = 0.0f;         // Mode 21 PID 98 byte 8: raw * 0.5 %
+    float socMinPercent = 0.0f;         // Mode 21 PID 98 byte 9: raw * 0.5 %
 
     bool hasBatteryTemps = false;
     float batteryIntakeTempC = 0.0f;
     float batteryTempsC[3] = {};
 
     bool hasInverterTemp = false;
-    float inverterMg1TempC = 0.0f;
-    float inverterMg2TempC = 0.0f;
-    float inverterConverterTempC = 0.0f;
+    bool hasMg1InverterTemp = false;
+    bool hasMg2InverterTemp = false;
+    bool hasConverterTemp = false;
+    float inverterMg1TempC = 0.0f;       // Mode 21 PID 70: A - 40 C
+    float inverterMg2TempC = 0.0f;       // Mode 21 PID 71: A - 40 C
+    float inverterConverterTempC = 0.0f; // Mode 21 PID 74: A - 40 C
+
+    bool hasBoostVoltages = false;
+    float boostVoltageVlV = 0.0f;        // Mode 21 PID 74 bytes 7..8: raw / 2 V (pre-boost)
+    float boostVoltageVhV = 0.0f;        // Mode 21 PID 74 bytes 9..10: raw / 2 V (post-boost)
+
+    bool hasMg1Motor = false;
+    float mg1MotorTempC = 0.0f;          // Mode 21 PID 61: A - 40 C
+    int32_t mg1Rpm = 0;                  // Mode 21 PID 61 bytes 5..6: raw - 32768
+
+    bool hasMg2Motor = false;
+    float mg2MotorTempC = 0.0f;          // Mode 21 PID 62: A - 40 C
+    int32_t mg2Rpm = 0;                  // Mode 21 PID 62 bytes 5..6: raw - 32768
 
     bool hasAux12V = false;
-    float auxBattery12V = 0.0f;
+    float auxBattery12V = 0.0f;          // Mode 01 PID 42 on 0x7E2 (fallback 21 75 / 1000)
 
     uint16_t totalIsoTpFrames = 0;
     String error;

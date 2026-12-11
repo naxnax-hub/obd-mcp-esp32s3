@@ -362,37 +362,48 @@ std::vector<uint8_t> YarisSimulator::buildToyotaMode21Response(uint32_t targetTx
                                                                bool& supported) {
     supported = true;
 
-    // HV Control ECU (0x7E2 -> 0x7EA)
+    // HV Control ECU (0x7E2 -> 0x7EA) — layouts verified on live 2017 Toyota Yaris Hybrid XP130
     if (targetTxId == 0x7E2UL) {
         if (pid == 0x81) {
-            // 10 NiMH Block Voltages (2017 Yaris Hybrid XP130 = 20 modules / 10 blocks, 144V nominal)
-            // Payload: 0x61 0x81 + 20 bytes (total 22 bytes => multi-frame ISO-TP: FF + FC + 3 CFs)
+            // 10 NiMH Block Voltages + 4 trailing bytes (total 26 bytes -> FF + FC + 3 CFs)
             static constexpr float kBaseBlockVolts[10] = {
                 15.18f, 15.15f, 15.14f, 15.12f, 15.09f,
                 15.10f, 15.13f, 15.16f, 15.17f, 15.19f
             };
             std::vector<uint8_t> resp;
-            resp.reserve(22);
+            resp.reserve(26);
             resp.push_back(0x61);
             resp.push_back(0x81);
+            float packSumV = 0.0f;
             for (int i = 0; i < 10; ++i) {
                 const float v = kBaseBlockVolts[i] +
                                 slowRipple(0.015f, 25.0f + i * 2.0f, static_cast<float>(i) * 0.6f);
+                packSumV += v;
                 const uint16_t raw = encodeToyotaVoltage(v);
                 resp.push_back(static_cast<uint8_t>((raw >> 8) & 0xFF));
                 resp.push_back(static_cast<uint8_t>(raw & 0xFF));
             }
+            // Trailing status + pack voltage (0.1 V/LSB), matching live NHP130 26-byte payload
+            const uint16_t totalDeciV = static_cast<uint16_t>(std::lround(packSumV * 10.0f));
+            resp.push_back(0xAE);
+            resp.push_back(0x76);
+            resp.push_back(static_cast<uint8_t>((totalDeciV >> 8) & 0xFF));
+            resp.push_back(static_cast<uint8_t>(totalDeciV & 0xFF));
             return resp;
         }
 
+        if (pid == 0x95) {
+            // 10 NiMH Block Internal Resistances (12 bytes -> multi-frame ISO-TP, 1 mOhm/LSB)
+            return {0x61, 0x95, 20, 19, 19, 19, 19, 18, 19, 19, 19, 20};
+        }
+
         if (pid == 0x87) {
-            // HV Battery Pack Temperature Sensors (Intake + 3 pack thermistors)
-            // Payload: 0x61 0x87 + 8 bytes (total 10 bytes => multi-frame ISO-TP: FF + FC + CF)
+            // HV Battery Pack Temperature Sensors (Intake + 3 pack thermistors, 10 bytes)
             const float tempsC[4] = {
                 23.4f + slowRipple(0.3f, 50.0f, 0.0f),  // Intake air
-                28.1f + slowRipple(0.4f, 55.0f, 0.5f),  // Pack sensor 1 (side)
-                29.6f + slowRipple(0.4f, 60.0f, 1.0f),  // Pack sensor 2 (center)
-                28.4f + slowRipple(0.3f, 52.0f, 1.5f)   // Pack sensor 3 (side)
+                28.1f + slowRipple(0.4f, 55.0f, 0.5f),  // Pack sensor 1
+                29.6f + slowRipple(0.4f, 60.0f, 1.0f),  // Pack sensor 2
+                28.4f + slowRipple(0.3f, 52.0f, 1.5f)   // Pack sensor 3
             };
             std::vector<uint8_t> resp = {0x61, 0x87};
             for (float tc : tempsC) {
@@ -403,40 +414,83 @@ std::vector<uint8_t> YarisSimulator::buildToyotaMode21Response(uint32_t targetTx
             return resp;
         }
 
+        if (pid == 0x70) {
+            // MG1 Inverter Temperature (6 bytes, A - 40 C)
+            const uint8_t mg1Inv = static_cast<uint8_t>(std::lround(34.0f + slowRipple(1.0f, 40.0f)) + 40);
+            return {0x61, 0x70, mg1Inv, mg1Inv, mg1Inv, 0x00};
+        }
+
+        if (pid == 0x71) {
+            // MG2 Inverter Temperature (6 bytes, A - 40 C)
+            const uint8_t mg2Inv = static_cast<uint8_t>(std::lround(35.0f + slowRipple(1.2f, 42.0f)) + 40);
+            return {0x61, 0x71, mg2Inv, mg2Inv, mg2Inv, 0x00};
+        }
+
+        if (pid == 0x74) {
+            // Boost Converter Temperature (A - 40 C) + VL/VH Voltages (0.5 V/LSB), 11 bytes
+            const uint8_t conv = static_cast<uint8_t>(std::lround(33.0f + slowRipple(1.0f, 38.0f)) + 40);
+            const uint16_t vlRaw = static_cast<uint16_t>(std::lround(151.0f * 2.0f));
+            const uint16_t vhRaw = static_cast<uint16_t>(std::lround(152.5f * 2.0f));
+            return {
+                0x61, 0x74,
+                conv, conv, conv, conv, 0x00,
+                static_cast<uint8_t>((vlRaw >> 8) & 0xFF), static_cast<uint8_t>(vlRaw & 0xFF),
+                static_cast<uint8_t>((vhRaw >> 8) & 0xFF), static_cast<uint8_t>(vhRaw & 0xFF)
+            };
+        }
+
+        if (pid == 0x61) {
+            // MG1 Motor Temperature (A - 40 C) + MG1 RPM (0 rpm = 0x8000 in EV standstill), 7 bytes
+            const uint8_t mg1Mot = static_cast<uint8_t>(std::lround(38.0f + slowRipple(1.0f, 45.0f)) + 40);
+            return {0x61, 0x61, mg1Mot, mg1Mot, mg1Mot, 0x80, 0x00};
+        }
+
+        if (pid == 0x62) {
+            // MG2 Motor Temperature (A - 40 C) + MG2 RPM (0 rpm = 0x8000 in EV standstill), 7 bytes
+            const uint8_t mg2Mot = static_cast<uint8_t>(std::lround(37.0f + slowRipple(1.0f, 48.0f)) + 40);
+            return {0x61, 0x62, mg2Mot, mg2Mot, mg2Mot, 0x80, 0x00};
+        }
+
         if (pid == 0x75) {
-            // Inverter & Boost Converter Temperatures + 12V Auxiliary Voltage
-            // Payload: 0x61 0x75 + [mg1InvTemp+40, mg2InvTemp+40, convTemp+40, aux_hi, aux_lo]
-            // Total 7 bytes (SF)
-            const uint8_t mg1Inv = static_cast<uint8_t>(std::lround(36.0f + slowRipple(1.2f, 40.0f)) + 40);
-            const uint8_t mg2Inv = static_cast<uint8_t>(std::lround(38.0f + slowRipple(1.5f, 42.0f)) + 40);
-            const uint8_t boostConv = static_cast<uint8_t>(std::lround(35.0f + slowRipple(1.0f, 38.0f)) + 40);
-            const float aux12V = 14.12f + slowRipple(0.04f, 15.0f);
-            const uint16_t auxRaw = static_cast<uint16_t>(std::lround(aux12V * 100.0f));
+            // Auxiliary 12V voltage in bytes [5..6] (mV, / 1000.0 V), 8 bytes matching live Yaris
+            const float aux12V = 14.35f + slowRipple(0.04f, 15.0f);
+            const uint16_t auxMv = static_cast<uint16_t>(std::lround(aux12V * 1000.0f));
             return {
                 0x61, 0x75,
-                mg1Inv, mg2Inv, boostConv,
-                static_cast<uint8_t>((auxRaw >> 8) & 0xFF),
-                static_cast<uint8_t>(auxRaw & 0xFF)
+                0x20, 0x10, 0x8B,
+                static_cast<uint8_t>((auxMv >> 8) & 0xFF),
+                static_cast<uint8_t>(auxMv & 0xFF),
+                0x80
+            };
+        }
+
+        if (pid == 0x8A) {
+            // HV Battery Pack Current mirror (6 bytes)
+            const float packCurrA = 1.65f + slowRipple(0.25f, 12.0f);  // >0 = discharging
+            const uint16_t currRaw = static_cast<uint16_t>(std::lround((packCurrA + 327.68f) * 100.0f));
+            return {
+                0x61, 0x8A,
+                static_cast<uint8_t>((currRaw >> 8) & 0xFF),
+                static_cast<uint8_t>(currRaw & 0xFF),
+                0x00, 0x00
             };
         }
 
         if (pid == 0x98) {
-            // HV Battery Pack Current, Delta-SOC & Charge/Discharge Power Limits (multi-frame 10 bytes)
-            // Current: (raw / 100.0) - 327.68 A (standstill READY ~ -1.45 A)
-            const float packCurrA = -1.45f + slowRipple(0.35f, 12.0f);
+            // HV Battery Pack Current, WIN/WOUT Limits, Delta-SOC & SOC stats (10 bytes)
+            // Techstream convention: >0 = discharging in EV READY standstill (~ +1.65 A)
+            const float packCurrA = 1.65f + slowRipple(0.25f, 12.0f);
             const uint16_t currRaw = static_cast<uint16_t>(std::lround((packCurrA + 327.68f) * 100.0f));
-            const float soc = 61.2f + slowRipple(0.8f, 60.0f);
-            const uint8_t socRaw = static_cast<uint8_t>(std::lround(soc * 2.55f));
             return {
                 0x61, 0x98,
                 static_cast<uint8_t>((currRaw >> 8) & 0xFF),
                 static_cast<uint8_t>(currRaw & 0xFF),
-                socRaw,
-                0x05,  // Delta-SOC ~2.0%
-                0x3C,  // WIN charge limit (~ -18 kW)
-                0x46,  // WOUT discharge limit (~ 21 kW)
-                0x00,  // Cooling fan step (0 = off)
-                0x01   // HV READY flag
+                0x64,  // WIN charge limit: (100/2) - 64 = -14.0 kW
+                0x9A,  // WOUT discharge limit: (154/2) - 64 = +13.0 kW
+                0x00,  // Delta-SOC: 0.0%
+                0x7A,  // SOC after IG-ON: 61.0% (122 * 0.5)
+                0x7B,  // SOC Max: 61.5%
+                0x78   // SOC Min: 60.0%
             };
         }
     }

@@ -295,9 +295,10 @@ void McpServer::handleToolsList(JsonObject result) {
     {
         JsonObject t = addToolBase(
             "get_yaris_hybrid_status",
-            "Query 2017 Toyota Yaris Hybrid (XP130) HV ECU (0x7E2 -> 0x7EA, Mode 0x21 over ISO-TP) "
-            "or simulator: HV battery SOC (%), 10 NiMH block voltages, voltage spread (delta V), "
-            "pack temperatures, inverter temperatures, and 12V auxiliary battery voltage.",
+            "Query 2017 Toyota Yaris Hybrid (XP130) HV ECU (0x7E2 -> 0x7EA, calibrated Mode 0x21/0x01 over ISO-TP) "
+            "or simulator: HV battery SOC (%), 10 NiMH block voltages & internal resistances (mOhm), "
+            "voltage spread (delta V), pack current & WIN/WOUT limits, pack temperatures, MG1/MG2 inverter "
+            "& boost converter temperatures/VL/VH voltages, MG1/MG2 motor temps/RPMs, and 12V aux battery voltage.",
             true);
         JsonObject props = t["inputSchema"]["properties"].as<JsonObject>();
         JsonObject rawProp = props["include_raw"].to<JsonObject>();
@@ -510,25 +511,50 @@ bool McpServer::toolGetYarisHybridStatus(JsonObjectConst args, JsonDocument& out
         out["hv_battery_soc_percent"] = round2(st.socPercent);
     }
 
-    if (st.hasBlockVoltages) {
+    if (st.hasBlockVoltages || st.hasBlockResistances || st.hasPackCurrent ||
+        st.hasPowerLimits || st.hasSocStats) {
         JsonObject hv = out["hv_battery"].to<JsonObject>();
-        hv["pack_voltage_v"] = round2(st.packVoltageV);
-        hv["min_block_v"] = round3(st.minBlockV);
-        hv["min_block_number"] = st.minBlockNumber;
-        hv["max_block_v"] = round3(st.maxBlockV);
-        hv["max_block_number"] = st.maxBlockNumber;
-        hv["voltage_spread_v"] = round3(st.voltageSpreadV);
-        hv["spread_health"] = (st.voltageSpreadV < 0.30f)
-                                  ? "GOOD (<0.30V)"
-                                  : ((st.voltageSpreadV < 0.60f) ? "MONITOR" : "CHECK_IMBALANCE");
+        if (st.hasBlockVoltages) {
+            hv["pack_voltage_v"] = round2(st.packVoltageV);
+            hv["min_block_v"] = round3(st.minBlockV);
+            hv["min_block_number"] = st.minBlockNumber;
+            hv["max_block_v"] = round3(st.maxBlockV);
+            hv["max_block_number"] = st.maxBlockNumber;
+            hv["voltage_spread_v"] = round3(st.voltageSpreadV);
+            hv["spread_health"] = (st.voltageSpreadV < 0.30f)
+                                      ? "GOOD (<0.30V)"
+                                      : ((st.voltageSpreadV < 0.60f) ? "MONITOR" : "CHECK_IMBALANCE");
 
-        JsonArray blocks = hv["block_voltages_v"].to<JsonArray>();
-        for (int i = 0; i < 10; ++i) {
-            blocks.add(round3(st.blockVoltagesV[i]));
+            JsonArray blocks = hv["block_voltages_v"].to<JsonArray>();
+            for (int i = 0; i < 10; ++i) {
+                blocks.add(round3(st.blockVoltagesV[i]));
+            }
+        }
+
+        if (st.hasBlockResistances) {
+            JsonArray resArr = hv["block_resistances_mohm"].to<JsonArray>();
+            for (int i = 0; i < 10; ++i) {
+                resArr.add(st.blockResistancesMohm[i]);
+            }
         }
 
         if (st.hasPackCurrent) {
             hv["pack_current_a"] = round2(st.packCurrentA);
+            hv["pack_current_direction"] = (st.packCurrentA < -0.5f)
+                                               ? "CHARGING"
+                                               : ((st.packCurrentA > 0.5f) ? "DISCHARGING" : "IDLE");
+        }
+
+        if (st.hasPowerLimits) {
+            hv["delta_soc_percent"] = round2(st.deltaSocPercent);
+            hv["charge_limit_win_kw"] = round2(st.chargeLimitWinKw);
+            hv["discharge_limit_wout_kw"] = round2(st.dischargeLimitWoutKw);
+        }
+
+        if (st.hasSocStats) {
+            hv["soc_after_ig_on_percent"] = round2(st.socAfterIgOnPercent);
+            hv["soc_max_percent"] = round2(st.socMaxPercent);
+            hv["soc_min_percent"] = round2(st.socMinPercent);
         }
     }
 
@@ -542,9 +568,33 @@ bool McpServer::toolGetYarisHybridStatus(JsonObjectConst args, JsonDocument& out
 
     if (st.hasInverterTemp) {
         JsonObject inv = out["inverter_temperatures_c"].to<JsonObject>();
-        inv["mg1_inverter"] = round2(st.inverterMg1TempC);
-        inv["mg2_inverter"] = round2(st.inverterMg2TempC);
-        inv["boost_converter"] = round2(st.inverterConverterTempC);
+        if (st.hasMg1InverterTemp) {
+            inv["mg1_inverter"] = round2(st.inverterMg1TempC);
+        }
+        if (st.hasMg2InverterTemp) {
+            inv["mg2_inverter"] = round2(st.inverterMg2TempC);
+        }
+        if (st.hasConverterTemp) {
+            inv["boost_converter"] = round2(st.inverterConverterTempC);
+        }
+    }
+
+    if (st.hasBoostVoltages) {
+        JsonObject bv = out["boost_converter_voltages_v"].to<JsonObject>();
+        bv["vl_input_v"] = round2(st.boostVoltageVlV);
+        bv["vh_output_v"] = round2(st.boostVoltageVhV);
+    }
+
+    if (st.hasMg1Motor || st.hasMg2Motor) {
+        JsonObject mot = out["motors"].to<JsonObject>();
+        if (st.hasMg1Motor) {
+            mot["mg1_temp_c"] = round2(st.mg1MotorTempC);
+            mot["mg1_rpm"] = st.mg1Rpm;
+        }
+        if (st.hasMg2Motor) {
+            mot["mg2_temp_c"] = round2(st.mg2MotorTempC);
+            mot["mg2_rpm"] = st.mg2Rpm;
+        }
     }
 
     if (st.hasAux12V) {

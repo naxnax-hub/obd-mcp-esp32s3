@@ -36,17 +36,21 @@
   * `enabled` (`boolean`, обязательный): `true` — симулятор (по умолчанию при старте), `false` — живая CAN-шина `MCP2518FD`.
 
 ### 2.3 `get_yaris_hybrid_status`
-Опрашивает HV Control ECU (`0x7E2 → 0x7EA`) по многокадровому ISO-TP (`Mode 0x21`: `21 81`, `21 98`, `21 87`, `21 75`, с автоматическим fallback SOC `01 5B` и 12 В `01 42`).
+Опрашивает HV Control ECU (`0x7E2 → 0x7EA`) по откалиброванной на живой 2017 Toyota Yaris Hybrid карте `Mode 0x21 / 0x01` поверх ISO-TP (`21 81`, `21 95`, `21 98`, `01 5B`, `21 87`, `21 70`, `21 71`, `21 74`, `21 61`, `21 62`, `01 42` с fallback на `21 75 / 1000`).
 * **Аргументы:**
   * `include_raw` (`boolean`, опциональный): добавить счётчик принятых ISO-TP кадров `isotp_frames_received`.
 * **Возвращает:**
-  * `hv_battery_soc_percent` — заряд ВВБ (%)
-  * `hv_battery.block_voltages_v` — массив напряжений 10 NiMH блоков (20 модулей, 144 В номинал)
+  * `hv_battery_soc_percent` — реальный заряд ВВБ (`01 5B`, %)
+  * `hv_battery.block_voltages_v` — напряжения 10 NiMH блоков (`21 81`, 20 модулей, 144 В номинал)
+  * `hv_battery.block_resistances_mohm` — внутреннее сопротивление 10 NiMH блоков (`21 95`, мОм)
   * `hv_battery.pack_voltage_v`, `min_block_v` / `max_block_v`, `voltage_spread_v` (разброс), `spread_health`
-  * `hv_battery.pack_current_a` — ток ВВБ (А)
-  * `hv_battery_temperatures_c` — воздух на впуске + 3 датчика внутри ВВБ (°C)
-  * `inverter_temperatures_c` — температуры MG1, MG2 инверторов и повышающего преобразователя (°C)
-  * `aux_12v_battery_v` — напряжение бортовой АКБ 12 В (В)
+  * `hv_battery.pack_current_a`, `pack_current_direction` — ток ВВБ (`21 98`, по Toyota Techstream: `< 0` зарядка, `> 0` разряд)
+  * `hv_battery.delta_soc_percent`, `charge_limit_win_kw`, `discharge_limit_wout_kw`, `soc_after_ig_on_percent`, `soc_max_percent`, `soc_min_percent` — лимиты и статистика SOC (`21 98`)
+  * `hv_battery_temperatures_c` — воздух на впуске + 3 датчика внутри ВВБ (`21 87`, °C)
+  * `inverter_temperatures_c` — температуры инвертора MG1 (`21 70`), инвертора MG2 (`21 71`) и повышающего преобразователя (`21 74`, °C)
+  * `boost_converter_voltages_v` — напряжения до (`vl_input_v`) и после (`vh_output_v`) повышающего преобразователя (`21 74`, В)
+  * `motors` — температуры статоров и обороты MG1 (`21 61`) и MG2 (`21 62`)
+  * `aux_12v_battery_v` — напряжение бортовой АКБ 12 В (`01 42`, В)
 
 ### 2.4 `read_obd_pid`
 Читает стандартный OBD-II `Mode 0x01` PID.

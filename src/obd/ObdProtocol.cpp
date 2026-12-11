@@ -278,7 +278,8 @@ YarisHybridStatus ObdProtocol::readYarisHybridStatus() {
     constexpr uint32_t kHvTx = 0x7E2UL;
     constexpr uint32_t kHvRx = 0x7EAUL;
 
-    // 1. Mode 0x21 PID 0x81 — 10 NiMH Block Voltages (Multi-frame ISO-TP: 22 bytes)
+    // 1. Mode 0x21 PID 0x81 — 10 NiMH Block Voltages (Multi-frame ISO-TP: 26 bytes on NHP130)
+    //    Verified live on 2017 Yaris Hybrid XP130: bytes [2..21] = 10x uint16 (raw * 79.99 / 65535 V)
     {
         const uint8_t req[2] = {0x21, 0x81};
         const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
@@ -310,24 +311,57 @@ YarisHybridStatus ObdProtocol::readYarisHybridStatus() {
         }
     }
 
-    // 2. Mode 0x21 PID 0x98 — HV Battery Pack Current & SOC (Multi-frame ISO-TP)
+    // 2. Mode 0x21 PID 0x95 — 10 NiMH Block Internal Resistances (Multi-frame ISO-TP: 12 bytes)
+    //    Verified live on 2017 Yaris Hybrid XP130: bytes [2..11] = 10x uint8 (1 mOhm/LSB)
+    {
+        const uint8_t req[2] = {0x21, 0x95};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 12 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x95) {
+            for (int i = 0; i < 10; ++i) {
+                st.blockResistancesMohm[i] = resp.payload[2 + static_cast<size_t>(i)];
+            }
+            st.hasBlockResistances = true;
+        }
+    }
+
+    // 3. Mode 0x21 PID 0x98 — HV Battery Pack Current, Power Limits (WIN/WOUT), Delta-SOC & SOC stats
+    //    Verified live on 2017 Yaris Hybrid XP130 (10 bytes):
+    //      [2..3] IB current: (raw / 100.0) - 327.68 A (Techstream: >0 discharging, <0 charging)
+    //      [4]    WIN charge power limit:     (byte / 2.0) - 64.0 kW
+    //      [5]    WOUT discharge power limit: (byte / 2.0) - 64.0 kW
+    //      [6]    Delta SOC:                  byte * 0.5 %
+    //      [7..9] SOC after IG-ON, Max, Min:  byte * 0.5 %
     {
         const uint8_t req[2] = {0x21, 0x98};
         const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
         st.totalIsoTpFrames += resp.framesReceived;
-        if (resp.ok && resp.payload.size() >= 5 &&
+        if (resp.ok && resp.payload.size() >= 4 &&
             resp.payload[0] == 0x61 && resp.payload[1] == 0x98) {
             const uint16_t currRaw =
                 (static_cast<uint16_t>(resp.payload[2]) << 8) | resp.payload[3];
             st.packCurrentA = (static_cast<float>(currRaw) / 100.0f) - 327.68f;
             st.hasPackCurrent = true;
-            st.socPercent = (static_cast<float>(resp.payload[4]) * 100.0f) / 255.0f;
-            st.hasSoc = true;
+
+            if (resp.payload.size() >= 7) {
+                st.chargeLimitWinKw = (static_cast<float>(resp.payload[4]) * 0.5f) - 64.0f;
+                st.dischargeLimitWoutKw = (static_cast<float>(resp.payload[5]) * 0.5f) - 64.0f;
+                st.deltaSocPercent = static_cast<float>(resp.payload[6]) * 0.5f;
+                st.hasPowerLimits = true;
+            }
+            if (resp.payload.size() >= 10) {
+                st.socAfterIgOnPercent = static_cast<float>(resp.payload[7]) * 0.5f;
+                st.socMaxPercent = static_cast<float>(resp.payload[8]) * 0.5f;
+                st.socMinPercent = static_cast<float>(resp.payload[9]) * 0.5f;
+                st.hasSocStats = true;
+            }
         }
     }
 
-    // Fallback/cross-check SOC via standard Mode 0x01 PID 0x5B on HV ECU (0x7E2)
-    if (!st.hasSoc) {
+    // 4. Real-time HV Battery SOC via standard Mode 0x01 PID 0x5B on HV ECU (0x7E2 -> 0x7EA)
+    //    Verified live on 2017 Yaris Hybrid XP130 (identical to Mode 21 PID 01 last byte)
+    {
         const ObdPidReading socPid = readMode01Pid(0x5B, kHvTx);
         st.totalIsoTpFrames += socPid.framesReceived;
         if (socPid.ok && socPid.hasNumericValue) {
@@ -336,7 +370,8 @@ YarisHybridStatus ObdProtocol::readYarisHybridStatus() {
         }
     }
 
-    // 3. Mode 0x21 PID 0x87 — HV Battery Pack Temperatures (Multi-frame ISO-TP)
+    // 5. Mode 0x21 PID 0x87 — HV Battery Pack Temperatures (Multi-frame ISO-TP: 10 bytes)
+    //    Verified live on 2017 Yaris Hybrid XP130: 4x uint16 ((raw * 255.9 / 65535) - 50 C)
     {
         const uint8_t req[2] = {0x21, 0x87};
         const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
@@ -356,31 +391,100 @@ YarisHybridStatus ObdProtocol::readYarisHybridStatus() {
         }
     }
 
-    // 4. Mode 0x21 PID 0x75 — Inverter Temperatures + 12V Auxiliary Battery Voltage
+    // 6. Mode 0x21 PID 0x70 — MG1 Inverter Temperature (A - 40 C, verified live)
     {
+        const uint8_t req[2] = {0x21, 0x70};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 3 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x70) {
+            st.inverterMg1TempC = static_cast<float>(resp.payload[2]) - 40.0f;
+            st.hasMg1InverterTemp = true;
+        }
+    }
+
+    // 7. Mode 0x21 PID 0x71 — MG2 Inverter Temperature (A - 40 C, verified live)
+    {
+        const uint8_t req[2] = {0x21, 0x71};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 3 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x71) {
+            st.inverterMg2TempC = static_cast<float>(resp.payload[2]) - 40.0f;
+            st.hasMg2InverterTemp = true;
+        }
+    }
+
+    // 8. Mode 0x21 PID 0x74 — Boost Converter Temperature (A - 40 C) + VL/VH Voltages (raw / 2 V)
+    //    Verified live on 2017 Yaris Hybrid XP130 (11 bytes)
+    {
+        const uint8_t req[2] = {0x21, 0x74};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 3 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x74) {
+            st.inverterConverterTempC = static_cast<float>(resp.payload[2]) - 40.0f;
+            st.hasConverterTemp = true;
+            if (resp.payload.size() >= 11) {
+                const uint16_t vlRaw =
+                    (static_cast<uint16_t>(resp.payload[7]) << 8) | resp.payload[8];
+                const uint16_t vhRaw =
+                    (static_cast<uint16_t>(resp.payload[9]) << 8) | resp.payload[10];
+                st.boostVoltageVlV = static_cast<float>(vlRaw) * 0.5f;
+                st.boostVoltageVhV = static_cast<float>(vhRaw) * 0.5f;
+                st.hasBoostVoltages = true;
+            }
+        }
+    }
+    st.hasInverterTemp = (st.hasMg1InverterTemp || st.hasMg2InverterTemp || st.hasConverterTemp);
+
+    // 9. Mode 0x21 PID 0x61 & 0x62 — MG1 / MG2 Motor Temperatures (A - 40 C) & RPMs (raw - 32768)
+    {
+        const uint8_t req[2] = {0x21, 0x61};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 7 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x61) {
+            st.mg1MotorTempC = static_cast<float>(resp.payload[2]) - 40.0f;
+            const uint16_t rpmRaw =
+                (static_cast<uint16_t>(resp.payload[5]) << 8) | resp.payload[6];
+            st.mg1Rpm = static_cast<int32_t>(rpmRaw) - 32768;
+            st.hasMg1Motor = true;
+        }
+    }
+    {
+        const uint8_t req[2] = {0x21, 0x62};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 7 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x62) {
+            st.mg2MotorTempC = static_cast<float>(resp.payload[2]) - 40.0f;
+            const uint16_t rpmRaw =
+                (static_cast<uint16_t>(resp.payload[5]) << 8) | resp.payload[6];
+            st.mg2Rpm = static_cast<int32_t>(rpmRaw) - 32768;
+            st.hasMg2Motor = true;
+        }
+    }
+
+    // 10. 12V Auxiliary Battery Voltage — primary via standard Mode 0x01 PID 0x42 on HV ECU (0x7E2)
+    //     Fallback to Mode 0x21 PID 0x75 bytes [5..6] in mV (/ 1000.0 V)
+    {
+        const ObdPidReading v12Pid = readMode01Pid(0x42, kHvTx);
+        st.totalIsoTpFrames += v12Pid.framesReceived;
+        if (v12Pid.ok && v12Pid.hasNumericValue) {
+            st.auxBattery12V = v12Pid.value;
+            st.hasAux12V = true;
+        }
+    }
+    if (!st.hasAux12V) {
         const uint8_t req[2] = {0x21, 0x75};
         const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
         st.totalIsoTpFrames += resp.framesReceived;
         if (resp.ok && resp.payload.size() >= 7 &&
             resp.payload[0] == 0x61 && resp.payload[1] == 0x75) {
-            st.inverterMg1TempC = static_cast<float>(resp.payload[2]) - 40.0f;
-            st.inverterMg2TempC = static_cast<float>(resp.payload[3]) - 40.0f;
-            st.inverterConverterTempC = static_cast<float>(resp.payload[4]) - 40.0f;
-            st.hasInverterTemp = true;
-
             const uint16_t auxRaw =
                 (static_cast<uint16_t>(resp.payload[5]) << 8) | resp.payload[6];
-            st.auxBattery12V = static_cast<float>(auxRaw) / 100.0f;
-            st.hasAux12V = true;
-        }
-    }
-
-    // Fallback 12V aux voltage via standard Mode 0x01 PID 0x42 (Control Module Voltage)
-    if (!st.hasAux12V) {
-        const ObdPidReading v12Pid = readMode01Pid(0x42, kHvTx);
-        st.totalIsoTpFrames += v12Pid.framesReceived;
-        if (v12Pid.ok && v12Pid.hasNumericValue) {
-            st.auxBattery12V = v12Pid.value;
+            st.auxBattery12V = static_cast<float>(auxRaw) / 1000.0f;
             st.hasAux12V = true;
         }
     }
