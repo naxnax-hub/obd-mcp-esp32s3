@@ -24,6 +24,7 @@ void WriteManager::disarm() {
     armedUntilMs_ = 0;
     activeWriteSessionTxId_ = 0;
     activeWriteSessionUntilMs_ = 0;
+    lastVerifiedZeroMs_ = 0;
 }
 
 void WriteManager::tick() {
@@ -113,20 +114,35 @@ bool WriteManager::isAllowedStage2WriteTarget(uint32_t txId, uint8_t serviceId) 
     }
 }
 
-bool WriteManager::verifyVehicleStoppedLocally(String& outError) const {
+bool WriteManager::probeVehicleSpeed(uint8_t& outSpeedKmh) const {
     if (speedProvider_ == nullptr) {
+        return false;
+    }
+    return speedProvider_(outSpeedKmh, speedProviderCtx_);
+}
+
+bool WriteManager::verifyVehicleStoppedLocally(String& outError) {
+    if (speedProvider_ == nullptr) {
+        lastSpeedCheckOk_ = false;
+        lastVerifiedSpeedKmh_ = 0xFF;
         outError = "Local vehicle speed probe not attached";
         return false;
     }
     uint8_t speedKmh = 0xFF;
     if (!speedProvider_(speedKmh, speedProviderCtx_)) {
+        lastSpeedCheckOk_ = false;
+        lastVerifiedSpeedKmh_ = 0xFF;
         outError = "Failed to verify vehicle speed (PID 0x0D unreachable)";
         return false;
     }
+    lastSpeedCheckOk_ = true;
+    lastVerifiedSpeedKmh_ = speedKmh;
     if (speedKmh != 0) {
+        lastVerifiedZeroMs_ = 0;
         outError = String("Vehicle is moving (PID 0x0D = ") + speedKmh + " km/h; must be 0 km/h)";
         return false;
     }
+    lastVerifiedZeroMs_ = millis();
     return true;
 }
 
@@ -144,11 +160,19 @@ WriteAuthResult WriteManager::authorizeWrite(uint32_t txId, uint8_t serviceId) {
         return WriteAuthResult{false, "Write service/ECU combination not in Stage 2 whitelist"};
     }
 
-    // Interlock #3: Fresh local ESP32 check of PID 0x0D == 0 km/h immediately before TX
-    String speedErr;
-    if (!verifyVehicleStoppedLocally(speedErr)) {
-        disarm();
-        return WriteAuthResult{false, "Write blocked & disarmed: vehicle speed != 0 km/h or unreadable"};
+    // Interlock #3: Fresh local ESP32 check of PID 0x0D == 0 km/h immediately before TX.
+    // Reuse a proof only within kWriteSpeedFreshnessMs (250 ms) so validateIsoTpRequest()
+    // and CanDriver::sendFrame() within the same write call do not double-poll the bus.
+    const bool hasFreshZeroProof =
+        (lastVerifiedZeroMs_ != 0) &&
+        ((millis() - lastVerifiedZeroMs_) <= kWriteSpeedFreshnessMs);
+
+    if (!hasFreshZeroProof) {
+        String speedErr;
+        if (!verifyVehicleStoppedLocally(speedErr)) {
+            disarm();
+            return WriteAuthResult{false, "Write blocked & disarmed: vehicle speed != 0 km/h or unreadable"};
+        }
     }
 
     activeWriteSessionTxId_ = txId;

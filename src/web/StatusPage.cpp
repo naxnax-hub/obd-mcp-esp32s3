@@ -44,6 +44,8 @@ void StatusPage::handleJsonStatus(WebServer& server) {
     doc["version"] = kFirmwareVersion;
     doc["active_transport"] = "WIFI_HTTP_MCP";
     doc["security_mode"] = safety_.currentModeName();
+    doc["write_armed"] = writeMgr_.isWriteArmed();
+    doc["remaining_arm_sec"] = writeMgr_.remainingArmSeconds();
     doc["stage2_writes_compiled"] = writeMgr_.isWriteFeatureCompiled();
     doc["data_source"] = can_.isSimulationMode() ? "SIMULATOR" : "LIVE_CAN_BUS";
     doc["simulation_mode"] = can_.isSimulationMode();
@@ -55,6 +57,7 @@ void StatusPage::handleJsonStatus(WebServer& server) {
     doc["ip_address"] = net.ipAddress;
     doc["mdns_url"] = net.mdnsUrl;
     doc["mcp_endpoint"] = net.mdnsUrl + "/mcp";
+    doc["ota_endpoint"] = net.mdnsUrl + kOtaEndpointPath;
 
     String json;
     serializeJson(doc, json);
@@ -179,9 +182,17 @@ void StatusPage::handleRoot(WebServer& server) {
     html += ")</td></tr>";
 
     html += "<tr><td>Stage 2 WriteManager</td><td>";
-    html += writeMgr_.isWriteFeatureCompiled()
-                ? "Compiled (disarmed)"
-                : "Architectural hook ready (compiled OUT in Stage 1)";
+    if (!writeMgr_.isWriteFeatureCompiled()) {
+        html += "Compiled OUT (Stage 1 strict READ_ONLY)";
+    } else if (writeMgr_.isWriteArmed()) {
+        html += "<span class='badge warn'>WRITE_ARMED</span> (";
+        html += String(writeMgr_.remainingArmSeconds());
+        html += " s left &middot; ";
+        html += htmlEscape(writeMgr_.lastArmReason());
+        html += ")";
+    } else {
+        html += "<span class='badge ok'>Enabled (disarmed / READ_ONLY)</span>";
+    }
     html += "</td></tr></table></div>";
 
     // Card 3: Network & MCP Endpoint
@@ -213,7 +224,21 @@ void StatusPage::handleRoot(WebServer& server) {
     html += htmlEscape(net.ipAddress);
     html += "/mcp</code> (POST, JSON-RPC 2.0 / MCP ";
     html += htmlEscape(kMcpProtocolVersion);
-    html += ")</td></tr></table></div>";
+    html += ")</td></tr>";
+    html += "<tr><td>Wi-Fi OTA Endpoint</td><td><code>POST ";
+    html += htmlEscape(kOtaEndpointPath);
+    html += "</code> (header <code>";
+    html += htmlEscape(kOtaAuthHeaderName);
+    html += "</code>)</td></tr></table></div>";
+
+    // Card 4: Secure Wi-Fi OTA Upload Form
+    html += "<div class='card'><h2>Wi-Fi OTA Firmware Update</h2>";
+    html += "<form method='POST' action='/ota' enctype='multipart/form-data'>";
+    html += "<input type='password' name='password' placeholder='OTA Password' required ";
+    html += "style='padding:6px 8px;border-radius:6px;border:1px solid #475569;background:#0f172a;color:#e2e8f0;margin-right:8px;'>";
+    html += "<input type='file' name='firmware' accept='.bin' required style='color:#cbd5e1;margin-right:8px;'>";
+    html += "<button type='submit' class='btn' style='border:none;cursor:pointer;'>Upload .bin</button>";
+    html += "</form></div>";
 
     html += "<a class='btn' href='/'>Refresh</a>";
     html += "<a class='btn' href='/api/status'>JSON Status</a>";

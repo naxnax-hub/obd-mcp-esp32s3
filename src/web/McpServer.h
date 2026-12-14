@@ -32,13 +32,18 @@ enum class ActiveTransport : uint8_t {
 //   - Line-delimited JSON-RPC 2.0 (NDJSON / stdio) via UsbMcpTransport over USB-C
 //
 // Methods: initialize, ping, tools/list, tools/call, notifications (HTTP 202)
-// Stage 1 Tools:
+// Stage 1 Read-Only Tools (1..6) + Stage 2 Guarded Service Tools (7..11):
 //   1. get_adapter_status
 //   2. set_simulation_mode
 //   3. get_yaris_hybrid_status
 //   4. read_obd_pid
 //   5. read_dtcs
 //   6. query_isotp_readonly
+//   7. arm_write_mode
+//   8. disarm_write_mode
+//   9. clear_dtcs
+//  10. set_hv_battery_fan
+//  11. calibrate_abs_zero_point
 // =============================================================================
 class McpServer {
 public:
@@ -87,6 +92,13 @@ private:
     bool toolReadObdPid(JsonObjectConst args, JsonDocument& outPayload);
     bool toolReadDtcs(JsonDocument& outPayload);
     bool toolQueryIsoTpReadOnly(JsonObjectConst args, JsonDocument& outPayload);
+    bool toolArmWriteMode(JsonObjectConst args, JsonDocument& outPayload);
+    bool toolDisarmWriteMode(JsonDocument& outPayload);
+    bool toolClearDtcs(JsonObjectConst args, JsonDocument& outPayload);
+    bool toolSetHvBatteryFan(JsonObjectConst args, JsonDocument& outPayload);
+    bool toolCalibrateAbsZeroPoint(JsonObjectConst args, JsonDocument& outPayload);
+
+    void populateWriteActionJson(const WriteActionResult& r, JsonDocument& out);
 
     static bool parseUintOrHex(JsonVariantConst val, uint32_t& out);
     static double round2(float v);

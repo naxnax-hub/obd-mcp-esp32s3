@@ -2,7 +2,7 @@
 // OBD-MCP Adapter Firmware — Main Entry Point
 // Hardware  : Seeed Studio XIAO ESP32S3 + MCP2518FD + ATA6560
 // Target    : 2017 Toyota Yaris Hybrid (XP130, CAN 2.0B 500 kbps) + CAN-FD ready
-// Stage     : Stage 1 (Bench Test + Strict Read-Only + Native MCP)
+// Stage     : Stage 2 (WriteManager + Toyota 0x04/0x30/0x31 + Secure Wi-Fi OTA)
 // Transport : AUTO_USB_PRIORITY — USB-C connected -> USB-only MCP (Wi-Fi OFF);
 //             No USB host (12V OBD) -> Wi-Fi ("kato" -> AP "OBD-MCP") + HTTP MCP
 // =============================================================================
@@ -12,6 +12,7 @@
 
 #include "can/CanDriver.h"
 #include "config.h"
+#include "net/OtaManager.h"
 #include "net/UsbHostDetector.h"
 #include "net/WifiManager.h"
 #include "obd/ObdProtocol.h"
@@ -37,6 +38,7 @@ IsoTpTransport  gIsoTp(gCanDriver, gSafetyPolicy);
 ObdProtocol     gObd(gIsoTp, gCanDriver);
 WifiManager     gWifi;
 UsbHostDetector gUsbDetector;
+OtaManager      gOtaManager(gCanDriver, gWriteManager);
 StatusPage      gStatusPage(gCanDriver, gSafetyPolicy, gWriteManager, gWifi);
 McpServer       gMcpServer(gCanDriver, gObd, gSafetyPolicy, gWriteManager, gWifi);
 UsbMcpTransport gUsbMcp(gMcpServer);
@@ -114,7 +116,8 @@ void setup() {
     logf("  Transport Policy : %s | Initial Mode : %s\n",
          McpServer::policyName(kTransportPolicy),
          startInUsbMode ? "USB_SERIAL_MCP" : "WIFI_HTTP_MCP");
-    logln("  Security Mode    : READ_ONLY (Stage 1 strict whitelist)");
+    logf("  Security Mode    : READ_ONLY on boot (Stage 2 WriteManager %s)\n",
+         gWriteManager.isWriteFeatureCompiled() ? "ENABLED, disarmed" : "compiled OUT");
     logln("============================================================");
 
     // 2. Wire Stage 2 local speed interlock probe (PID 0x0D == 0 km/h)
@@ -134,9 +137,10 @@ void setup() {
     // 5. Register HTTP routes once (safe across HTTP stop/start on USB hot-plug)
     gStatusPage.registerRoutes(gHttpServer);
     gMcpServer.registerRoutes(gHttpServer);
+    gOtaManager.registerRoutes(gHttpServer);
     gHttpServer.onNotFound([]() {
         gHttpServer.send(404, "application/json; charset=utf-8",
-                         "{\"error\":\"Not Found\",\"endpoints\":[\"/\",\"/api/status\",\"/mcp\"]}");
+                         "{\"error\":\"Not Found\",\"endpoints\":[\"/\",\"/api/status\",\"/mcp\",\"/ota\"]}");
     });
 
     // 6. Activate initial transport (USB-only with Wi-Fi OFF, or Wi-Fi + HTTP MCP)

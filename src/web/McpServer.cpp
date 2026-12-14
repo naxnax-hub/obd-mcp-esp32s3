@@ -243,9 +243,10 @@ void McpServer::handleInitialize(JsonObjectConst params, JsonObject result) {
     info["version"] = kFirmwareVersion;
 
     result["instructions"] =
-        "Native ESP32-S3 OBD-II / ISO-TP diagnostic MCP server (Stage 1: strict READ_ONLY). "
-        "Simulation mode defaults to true (2017 Toyota Yaris Hybrid XP130) for bench testing; "
-        "call set_simulation_mode(false) to query the physical CAN bus.";
+        "Native ESP32-S3 OBD-II / ISO-TP diagnostic MCP server (Stage 2: READ_ONLY on boot + "
+        "guarded Toyota service writes with timed arm_write_mode and local ESP32 PID 0x0D == 0 km/h "
+        "interlock). Simulation mode defaults to true (2017 Toyota Yaris Hybrid XP130); call "
+        "set_simulation_mode(false) to query the physical CAN bus.";
 }
 
 void McpServer::handleToolsList(JsonObject result) {
@@ -362,6 +363,93 @@ void McpServer::handleToolsList(JsonObject result) {
         req.add("tx_id");
         req.add("payload_hex");
     }
+
+    // 7. arm_write_mode (Stage 2 interlock #2 + #3)
+    {
+        JsonObject t = addToolBase(
+            "arm_write_mode",
+            "Temporarily arm Stage 2 write mode (WRITE_ARMED) for 5..120 seconds after verifying "
+            "locally inside ESP32 that vehicle speed (PID 0x0D) is strictly 0 km/h. Adapter always "
+            "reverts to READ_ONLY automatically on timeout, disarm, or power cycle.",
+            false);
+        t["annotations"]["idempotentHint"] = false;
+        JsonObject props = t["inputSchema"]["properties"].as<JsonObject>();
+        JsonObject reasonProp = props["reason"].to<JsonObject>();
+        reasonProp["type"] = "string";
+        reasonProp["description"] = "Human-readable reason for arming writes (min 3 chars)";
+        JsonObject toProp = props["timeout_sec"].to<JsonObject>();
+        toProp["type"] = "integer";
+        toProp["description"] = "Auto-disarm timeout in seconds (5..120, default 30)";
+        JsonArray req = t["inputSchema"]["required"].to<JsonArray>();
+        req.add("reason");
+    }
+
+    // 8. disarm_write_mode
+    addToolBase(
+        "disarm_write_mode",
+        "Immediately return adapter from WRITE_ARMED back to strict READ_ONLY mode.",
+        false);
+
+    // 9. clear_dtcs (Mode 0x04)
+    {
+        JsonObject t = addToolBase(
+            "clear_dtcs",
+            "Clear OBD-II Diagnostic Trouble Codes (Mode 0x04) on 0x7DF (ECM+HV), 0x7E0 (ECM), "
+            "or 0x7E2 (HV ECU). Requires WRITE_ARMED, confirm=true, and live PID 0x0D == 0 km/h.",
+            false);
+        t["annotations"]["destructiveHint"] = true;
+        t["annotations"]["idempotentHint"] = false;
+        JsonObject props = t["inputSchema"]["properties"].as<JsonObject>();
+        JsonObject txProp = props["tx_id"].to<JsonObject>();
+        txProp["type"] = "string";
+        txProp["description"] = "Target CAN ID: '0x7DF' (default), '0x7E0', or '0x7E2'";
+        JsonObject confProp = props["confirm"].to<JsonObject>();
+        confProp["type"] = "boolean";
+        confProp["description"] = "Must be explicitly true to execute Mode 0x04 clear";
+        JsonArray req = t["inputSchema"]["required"].to<JsonArray>();
+        req.add("confirm");
+    }
+
+    // 10. set_hv_battery_fan (Mode 0x30 on 0x7E2)
+    {
+        JsonObject t = addToolBase(
+            "set_hv_battery_fan",
+            "Control 2017 Toyota Yaris Hybrid HV battery cooling fan speed (Mode 0x30 LID 0x81 "
+            "on HV ECU 0x7E2, steps 0..6 where 0=OFF/Auto and 6=Max) and read back actual step "
+            "from PID 21 8E. Requires WRITE_ARMED and live PID 0x0D == 0 km/h.",
+            false);
+        t["annotations"]["idempotentHint"] = false;
+        JsonObject props = t["inputSchema"]["properties"].as<JsonObject>();
+        JsonObject spdProp = props["speed_step"].to<JsonObject>();
+        spdProp["type"] = "integer";
+        spdProp["description"] = "Fan speed step 0..6 (0=OFF/Auto return to ECU, 1..6=manual speed)";
+        JsonArray req = t["inputSchema"]["required"].to<JsonArray>();
+        req.add("speed_step");
+    }
+
+    // 11. calibrate_abs_zero_point (Mode 0x31 on 0x7B0 + READ_ONLY sensor status)
+    {
+        JsonObject t = addToolBase(
+            "calibrate_abs_zero_point",
+            "Toyota ABS/VSC (0x7B0) steering angle & yaw rate zero-point utility. "
+            "action='status' reads live wheel speeds & yaw/steering sensors (READ_ONLY). "
+            "action='start_calibration' sends Mode 0x31 routine on 0x7B0 (requires WRITE_ARMED, "
+            "confirm=true, flat level ground, Park P, and live PID 0x0D == 0 km/h).",
+            false);
+        t["annotations"]["idempotentHint"] = false;
+        JsonObject props = t["inputSchema"]["properties"].as<JsonObject>();
+        JsonObject actProp = props["action"].to<JsonObject>();
+        actProp["type"] = "string";
+        actProp["description"] = "'status' (read-only sensors) or 'start_calibration' (Mode 0x31)";
+        JsonObject ridProp = props["routine_id"].to<JsonObject>();
+        ridProp["type"] = "string";
+        ridProp["description"] = "Optional Mode 0x31 local routine ID hex byte (default '0x01')";
+        JsonObject confProp = props["confirm"].to<JsonObject>();
+        confProp["type"] = "boolean";
+        confProp["description"] = "Must be explicitly true when action='start_calibration'";
+        JsonArray req = t["inputSchema"]["required"].to<JsonArray>();
+        req.add("action");
+    }
 }
 
 bool McpServer::handleToolsCall(JsonObjectConst params,
@@ -391,6 +479,16 @@ bool McpServer::handleToolsCall(JsonObjectConst params,
         toolOk = toolReadDtcs(payload);
     } else if (std::strcmp(toolName, "query_isotp_readonly") == 0) {
         toolOk = toolQueryIsoTpReadOnly(args, payload);
+    } else if (std::strcmp(toolName, "arm_write_mode") == 0) {
+        toolOk = toolArmWriteMode(args, payload);
+    } else if (std::strcmp(toolName, "disarm_write_mode") == 0) {
+        toolOk = toolDisarmWriteMode(payload);
+    } else if (std::strcmp(toolName, "clear_dtcs") == 0) {
+        toolOk = toolClearDtcs(args, payload);
+    } else if (std::strcmp(toolName, "set_hv_battery_fan") == 0) {
+        toolOk = toolSetHvBatteryFan(args, payload);
+    } else if (std::strcmp(toolName, "calibrate_abs_zero_point") == 0) {
+        toolOk = toolCalibrateAbsZeroPoint(args, payload);
     } else {
         rpcErrCode = -32602;
         rpcErrMsg = String("Unknown tool: ") + toolName;
@@ -455,9 +553,13 @@ bool McpServer::toolGetAdapterStatus(JsonDocument& out) {
 
     JsonObject sec = out["security"].to<JsonObject>();
     sec["mode"] = safety_.currentModeName();
+    sec["write_armed"] = writeMgr_.isWriteArmed();
+    sec["remaining_arm_sec"] = writeMgr_.remainingArmSeconds();
+    sec["last_arm_reason"] = writeMgr_.lastArmReason();
     sec["blocked_tx_count"] = safety_.blockedCount();
     sec["last_block_reason"] = safety_.lastBlockReason();
     sec["stage2_writes_compiled"] = writeMgr_.isWriteFeatureCompiled();
+    sec["ota_endpoint"] = net.wifiEnabled ? (net.mdnsUrl + kOtaEndpointPath) : "";
 
     JsonObject netObj = out["network"].to<JsonObject>();
     netObj["wifi_enabled"] = net.wifiEnabled;
@@ -719,6 +821,22 @@ bool McpServer::toolQueryIsoTpReadOnly(JsonObjectConst args, JsonDocument& out) 
         if (timeoutMs > 3000UL) timeoutMs = 3000UL;
     }
 
+    // Defense-in-depth: even while Stage 2 WRITE_ARMED is active, query_isotp_readonly
+    // MUST NEVER transmit non-read service IDs (writes must use dedicated Stage 2 tools).
+    if (safety_.currentMode() == SecurityMode::WRITE_ARMED &&
+        !SafetyPolicy::isAllowedReadService(reqBytes[0])) {
+        char txHexBlock[8];
+        std::snprintf(txHexBlock, sizeof(txHexBlock), "0x%03lX", static_cast<unsigned long>(txId));
+        out["ok"] = false;
+        out["simulation_mode"] = can_.isSimulationMode();
+        out["security_mode"] = safety_.currentModeName();
+        out["tx_id"] = txHexBlock;
+        out["request_hex"] = ObdProtocol::bytesToHex(reqBytes);
+        out["blocked_by_safety"] = true;
+        out["error"] = "query_isotp_readonly only allows Read-Only SIDs; use dedicated Stage 2 tools for writes";
+        return false;
+    }
+
     const IsoTpResponse resp = obd_.queryIsoTpReadOnly(txId, rxId, reqBytes, timeoutMs);
 
     char txHex[8];
@@ -757,6 +875,182 @@ bool McpServer::toolQueryIsoTpReadOnly(JsonObjectConst args, JsonDocument& out) 
     out["response_length"] = resp.payload.size();
     out["response_hex"] = ObdProtocol::bytesToHex(resp.payload);
     return true;
+}
+
+void McpServer::populateWriteActionJson(const WriteActionResult& r, JsonDocument& out) {
+    char txHex[8];
+    char rxHex[8];
+    std::snprintf(txHex, sizeof(txHex), "0x%03lX", static_cast<unsigned long>(r.txId));
+    std::snprintf(rxHex, sizeof(rxHex), "0x%03lX", static_cast<unsigned long>(r.rxId));
+
+    out["ok"] = r.ok;
+    out["simulation_mode"] = can_.isSimulationMode();
+    out["security_mode"] = safety_.currentModeName();
+    out["remaining_arm_sec"] = writeMgr_.remainingArmSeconds();
+    out["tx_id"] = txHex;
+    out["request_hex"] = ObdProtocol::bytesToHex(r.requestBytes);
+
+    if (r.blockedBySafety) {
+        out["blocked_by_safety"] = true;
+        out["error"] = r.error;
+        return;
+    }
+
+    if (!r.ok) {
+        out["timed_out"] = r.timedOut;
+        out["negative_response"] = r.negativeResponse;
+        if (r.negativeResponse) {
+            char nrcHex[8];
+            std::snprintf(nrcHex, sizeof(nrcHex), "0x%02X", r.nrc);
+            out["nrc"] = nrcHex;
+            out["rx_id"] = rxHex;
+            out["response_hex"] = ObdProtocol::bytesToHex(r.responseBytes);
+        }
+        out["error"] = r.error;
+        return;
+    }
+
+    out["rx_id"] = rxHex;
+    out["response_hex"] = ObdProtocol::bytesToHex(r.responseBytes);
+}
+
+bool McpServer::toolArmWriteMode(JsonObjectConst args, JsonDocument& out) {
+    const char* reasonRaw = args["reason"] | "";
+    uint32_t timeoutSec = kWriteArmDefaultSec;
+    if (args["timeout_sec"].is<uint32_t>()) {
+        timeoutSec = args["timeout_sec"].as<uint32_t>();
+    }
+
+    const ArmWriteResult res = writeMgr_.armWriteMode(String(reasonRaw), timeoutSec);
+    out["ok"] = res.armed;
+    out["armed"] = res.armed;
+    out["security_mode"] = safety_.currentModeName();
+    out["timeout_sec"] = res.timeoutSec;
+    out["remaining_arm_sec"] = writeMgr_.remainingArmSeconds();
+    out["simulation_mode"] = can_.isSimulationMode();
+    out["speed_check_ok"] = writeMgr_.lastSpeedCheckOk();
+    if (writeMgr_.lastSpeedCheckOk()) {
+        out["verified_speed_kmh"] = writeMgr_.lastVerifiedSpeedKmh();
+    }
+    out["message"] = res.message;
+    return res.armed;
+}
+
+bool McpServer::toolDisarmWriteMode(JsonDocument& out) {
+    writeMgr_.disarm();
+    out["ok"] = true;
+    out["armed"] = false;
+    out["security_mode"] = safety_.currentModeName();
+    out["remaining_arm_sec"] = 0;
+    out["message"] = "Adapter returned to strict READ_ONLY mode.";
+    return true;
+}
+
+bool McpServer::toolClearDtcs(JsonObjectConst args, JsonDocument& out) {
+    const bool confirmed = args["confirm"] | false;
+    if (!confirmed) {
+        out["ok"] = false;
+        out["security_mode"] = safety_.currentModeName();
+        out["error"] = "Explicit confirm=true is required to execute Mode 0x04 DTC clear";
+        return false;
+    }
+
+    uint32_t txId = 0x7DFUL;
+    if (!args["tx_id"].isNull()) {
+        if (!parseUintOrHex(args["tx_id"], txId) || txId > 0x7FFUL) {
+            out["ok"] = false;
+            out["error"] = "Invalid 'tx_id': expected '0x7DF', '0x7E0', or '0x7E2'";
+            return false;
+        }
+    }
+
+    const WriteActionResult r = obd_.clearDtcs(txId);
+    populateWriteActionJson(r, out);
+    if (r.ok) {
+        out["note"] = "Mode 0x04 accepted (0x44). Readiness monitors will reset until next drive cycle.";
+    }
+    return r.ok;
+}
+
+bool McpServer::toolSetHvBatteryFan(JsonObjectConst args, JsonDocument& out) {
+    uint32_t speedStep = 99;
+    if (!parseUintOrHex(args["speed_step"], speedStep) || speedStep > 6UL) {
+        out["ok"] = false;
+        out["error"] = "Invalid 'speed_step': expected integer 0..6 (0=OFF/Auto, 6=Max)";
+        return false;
+    }
+
+    const WriteActionResult r = obd_.setHvBatteryFan(static_cast<uint8_t>(speedStep));
+    populateWriteActionJson(r, out);
+    out["requested_speed_step"] = speedStep;
+    if (r.hasReadbackValue) {
+        out["actual_fan_step_21_8E"] = r.readbackValue;
+    }
+    if (r.ok) {
+        out["note"] = (speedStep == 0)
+                          ? "HV fan control returned to automatic ECU regulation."
+                          : "HV fan override active briefly; Toyota HV ECU auto-reverts if not refreshed.";
+    }
+    return r.ok;
+}
+
+bool McpServer::toolCalibrateAbsZeroPoint(JsonObjectConst args, JsonDocument& out) {
+    const char* action = args["action"] | "";
+    out["ecu"] = "ABS / VSC Skid Control ECU (0x7B0 -> 0x7B8)";
+    out["simulation_mode"] = can_.isSimulationMode();
+    out["security_mode"] = safety_.currentModeName();
+
+    if (std::strcmp(action, "status") == 0) {
+        const AbsSensorSnapshot snap = obd_.readAbsSensors();
+        out["ok"] = snap.ok;
+        out["action"] = "status";
+        if (!snap.ok) {
+            out["error"] = snap.error;
+            return false;
+        }
+        if (snap.hasWheelSpeeds) {
+            JsonArray ws = out["wheel_speeds_raw"].to<JsonArray>();
+            for (int i = 0; i < 4; ++i) {
+                ws.add(snap.wheelSpeedsRaw[i]);
+            }
+            out["pid_21_03_hex"] = snap.pid03Hex;
+        }
+        if (snap.pid06Hex.length() > 0) {
+            out["pid_21_06_yaw_g_hex"] = snap.pid06Hex;
+        }
+        if (snap.pid47Hex.length() > 0) {
+            out["pid_21_47_steering_yaw_hex"] = snap.pid47Hex;
+        }
+        return true;
+    }
+
+    if (std::strcmp(action, "start_calibration") == 0) {
+        const bool confirmed = args["confirm"] | false;
+        if (!confirmed) {
+            out["ok"] = false;
+            out["action"] = "start_calibration";
+            out["error"] = "Explicit confirm=true is required for ABS zero-point calibration (ensure flat ground, Park P, steering centered)";
+            return false;
+        }
+
+        uint32_t routineId = 0x01UL;
+        if (!args["routine_id"].isNull()) {
+            if (!parseUintOrHex(args["routine_id"], routineId) || routineId > 0xFFUL) {
+                out["ok"] = false;
+                out["error"] = "Invalid 'routine_id': expected hex byte (e.g. '0x01' or '0x1F')";
+                return false;
+            }
+        }
+
+        const WriteActionResult r = obd_.calibrateAbsZeroPoint(static_cast<uint8_t>(routineId));
+        populateWriteActionJson(r, out);
+        out["action"] = "start_calibration";
+        return r.ok;
+    }
+
+    out["ok"] = false;
+    out["error"] = "Invalid 'action': expected 'status' or 'start_calibration'";
+    return false;
 }
 
 }  // namespace obd_mcp

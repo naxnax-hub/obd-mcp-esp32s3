@@ -5,8 +5,8 @@
 Адаптер позволяет напрямую подключать AI-ассистентов и MCP-клиенты (Claude Desktop, Cursor, VS Code, Antigravity, MCP Inspector и др.) к автомобилю **без промежуточного ELM327-моста**, как по **USB-C (NDJSON / stdio)**, так и по **Wi-Fi (Streamable HTTP `POST /mcp`)**.
 
 > [!IMPORTANT]
-> **Статус прошивки — Этап 1 (`1.1.0-stage1`, строгий Read-Only + встроенный симулятор):**
-> На уровне CAN-драйвера действует жёсткий белый список исходящих CAN ID и только сервисов чтения. Любые команды записи, сброса DTC или управления исполнительными механизмами аппаратно-программно заблокированы. Прошивка проверена и откалибрована на реальном железе (`XIAO ESP32S3 + MCP2518FD 20 МГц`) и живой **2017 Toyota Yaris Hybrid (XP130)** (`REC = 0, TEC = 0`).
+> **Статус прошивки — Этап 2 (`2.0.0-stage2`, `READ_ONLY` при старте + защищённые процедуры Toyota + Wi-Fi OTA):**
+> При каждом включении адаптер стартует в строгом `READ_ONLY`. Сервисные команды Этапа 2 (`Mode 0x04` сброс DTC, `Mode 0x30` вентилятор ВВБ, `Mode 0x31` калибровка ABS `0x7B0`) защищены тремя предохранителями `WriteManager` (временный `arm_write_mode`, автотаймер и локальная проверка внутри ESP32 `PID 0x0D == 0 км/ч`). Чтение и Wi-Fi режим проверены на живой **2017 Toyota Yaris Hybrid (XP130)** (>1000 CAN-кадров, `REC = 0, TEC = 0`, 120 мс по Wi-Fi).
 
 ---
 
@@ -85,7 +85,8 @@ flowchart LR
 │   ├── transport/IsoTpTransport.{h,cpp} # ISO 15765-2 (SF, FF → авто FC 0x30 → сборка CF)
 │   ├── obd/ObdProtocol.{h,cpp}      # Mode 01, DTC Mode 03/07, Toyota Yaris Hybrid Mode 0x21
 │   ├── sim/YarisSimulator.{h,cpp}   # Симулятор 2017 Toyota Yaris Hybrid (XP130) с реальным ISO-TP
-│   ├── net/WifiManager.{h,cpp}      # STA (10 с) → AP "OBD-MCP" (192.168.4.1) + mDNS + stop()
+│   ├── net/WifiManager.{h,cpp}      # STA (10 с, setSleep=false) → AP "OBD-MCP" + mDNS + stop()
+│   ├── net/OtaManager.{h,cpp}       # Защищённый Wi-Fi OTA (POST /ota с паролем и проверкой 0 км/ч)
 │   ├── net/UsbHostDetector.{h,cpp}  # Детектор USB-хоста по SOF-счётчику ESP32-S3
 │   ├── util/Logger.{h,cpp}          # Управляемый Serial-логгер (отключается в режиме USB-MCP)
 │   └── web/
@@ -93,7 +94,8 @@ flowchart LR
 │       ├── McpServer.{h,cpp}        # Единый JSON-RPC 2.0 движок + Streamable HTTP POST /mcp
 │       └── UsbMcpTransport.{h,cpp}  # Построчный MCP (NDJSON) поверх USB-C Serial
 ├── tools/
-│   └── usb_mcp_bridge.py            # Лёгкий stdio ↔ COM мостик для подключения USB-C к MCP-клиенту
+│   ├── usb_mcp_bridge.py            # Лёгкий stdio ↔ COM мостик для подключения USB-C к MCP-клиенту
+│   └── ota_flash.py                 # Беспроводная прошивка firmware.bin по Wi-Fi OTA (POST /ota)
 └── docs/
     ├── HARDWARE_BUILD_GUIDE.md      # Подробное руководство по сборке, пайке и проверке питания
     └── MCP_API_REFERENCE.md         # Спецификация MCP-инструментов, примеры JSON-RPC и план Этапа 2
@@ -187,7 +189,12 @@ pio run -t upload
 | `get_yaris_hybrid_status` | Опрос HV ECU (`0x7E2 → 0x7EA`, откалиброванные `Mode 0x21 / 0x01` по ISO-TP): SOC ВВБ (`01 5B`), напряжения (`21 81`) и сопротивления (`21 95`) 10 NiMH блоков, разброс `delta V`, ток и лимиты `WIN`/`WOUT` (`21 98`), температуры ВВБ (`21 87`), инверторов MG1/MG2 и конвертера + `VL`/`VH` (`21 70`/`71`/`74`), моторов MG1/MG2 (`21 61`/`62`) и 12 В АКБ (`01 42`) |
 | `read_obd_pid` | Чтение стандартного OBD-II PID `Mode 0x01` (например `0x05`, `0x0C`, `0x0D`, `0x42`, `0x5B`) |
 | `read_dtcs` | Чтение активных (`Mode 0x03`) и ожидающих (`Mode 0x07`) кодов ошибок с ECM (`0x7E0`) и HV ECU (`0x7E2`) |
-| `query_isotp_readonly` | Произвольный Read-Only ISO-TP запрос с автоприёмом многокадровых ответов (`FF → FC 0x30 → CF`) и строгой проверкой белого списка ID и сервисов |
+| `query_isotp_readonly` | Произвольный Read-Only ISO-TP запрос с автоприёмом многокадровых ответов (`FF → FC 0x30 → CF`) и строгой проверкой белого списка ID и сервисов (всегда только чтение, даже в `WRITE_ARMED`) |
+| `arm_write_mode` | *(Этап 2)* Временная разблокировка `WRITE_ARMED` на `5..120` с после локальной проверки `PID 0x0D == 0 км/ч` |
+| `disarm_write_mode` | *(Этап 2)* Мгновенный возврат в строгий `READ_ONLY` |
+| `clear_dtcs` | *(Этап 2)* Сброс DTC (`Mode 0x04` на `0x7DF`/`0x7E0`/`0x7E2`, требует `WRITE_ARMED` + `confirm: true` + `0 км/ч`) |
+| `set_hv_battery_fan` | *(Этап 2)* Тест вентилятора ВВБ (`Mode 0x30 LID 0x81` на `0x7E2`, ступени `0..6` + обратное чтение `21 8E`) |
+| `calibrate_abs_zero_point` | *(Этап 2)* Чтение датчиков ABS/VSC (`action="status"`, `READ_ONLY`) и запуск калибровки `Mode 0x31` на `0x7B0` |
 
 ---
 

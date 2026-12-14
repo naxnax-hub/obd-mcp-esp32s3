@@ -26,6 +26,7 @@ bool WifiManager::startStaMode() {
     }
 
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);  // Keep mDNS (obd-mcp.local) and HTTP MCP latency consistently crisp
     WiFi.setHostname(kMdnsHostname);
     WiFi.setAutoReconnect(true);
     WiFi.begin(ssid.c_str(), pass.c_str());

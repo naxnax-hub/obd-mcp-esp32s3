@@ -57,6 +57,10 @@ private:
 
     std::deque<CanFrame> rxQueue_;
     PendingMultiFrame pendingMf_;
+
+    // Stateful Stage 2 bench simulation variables
+    bool pendingHvDtcPresent_ = true;
+    uint8_t simHvFanStep_ = 0;
 };
 
 }  // namespace obd_mcp

@@ -68,6 +68,8 @@ public:
     bool isWriteArmed() const;
     uint32_t remainingArmSeconds() const;
     const String& lastArmReason() const { return armReason_; }
+    bool lastSpeedCheckOk() const { return lastSpeedCheckOk_; }
+    uint8_t lastVerifiedSpeedKmh() const { return lastVerifiedSpeedKmh_; }
 
     // Called by SafetyPolicy when evaluating a non-read service ID
     WriteAuthResult authorizeWrite(uint32_t txId, uint8_t serviceId);
@@ -78,14 +80,20 @@ public:
     // Explicit Stage 2 Toyota service procedure whitelist
     static bool isAllowedStage2WriteTarget(uint32_t txId, uint8_t serviceId);
 
+    // Optional live speed query helper (also used by OTA safety gate)
+    bool probeVehicleSpeed(uint8_t& outSpeedKmh) const;
+
 private:
-    bool verifyVehicleStoppedLocally(String& outError) const;
+    bool verifyVehicleStoppedLocally(String& outError);
 
     bool armed_ = false;
     uint32_t armedUntilMs_ = 0;
     String armReason_;
     uint32_t activeWriteSessionTxId_ = 0;
     uint32_t activeWriteSessionUntilMs_ = 0;
+    uint32_t lastVerifiedZeroMs_ = 0;
+    bool lastSpeedCheckOk_ = false;
+    uint8_t lastVerifiedSpeedKmh_ = 0xFF;
 
     VehicleSpeedQueryFn speedProvider_ = nullptr;
     void* speedProviderCtx_ = nullptr;

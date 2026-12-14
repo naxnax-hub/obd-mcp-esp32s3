@@ -503,6 +503,165 @@ IsoTpResponse ObdProtocol::queryIsoTpReadOnly(uint32_t txId,
     return isotp_.transceive(txId, expectedRxId, payload.data(), payload.size(), timeoutMs);
 }
 
+AbsSensorSnapshot ObdProtocol::readAbsSensors() {
+    AbsSensorSnapshot snap;
+    constexpr uint32_t kAbsTx = 0x7B0UL;
+    constexpr uint32_t kAbsRx = 0x7B8UL;
+
+    {
+        const uint8_t req[2] = {0x21, 0x03};
+        const IsoTpResponse r = isotp_.transceive(kAbsTx, kAbsRx, req, sizeof(req), 600UL);
+        if (r.ok && r.payload.size() >= 6 && r.payload[0] == 0x61 && r.payload[1] == 0x03) {
+            snap.hasWheelSpeeds = true;
+            for (int i = 0; i < 4; ++i) {
+                snap.wheelSpeedsRaw[i] = r.payload[2 + static_cast<size_t>(i)];
+            }
+            snap.pid03Hex = bytesToHex(r.payload);
+        }
+    }
+    {
+        const uint8_t req[2] = {0x21, 0x06};
+        const IsoTpResponse r = isotp_.transceive(kAbsTx, kAbsRx, req, sizeof(req), 600UL);
+        if (r.ok) {
+            snap.pid06Hex = bytesToHex(r.payload);
+        }
+    }
+    {
+        const uint8_t req[2] = {0x21, 0x47};
+        const IsoTpResponse r = isotp_.transceive(kAbsTx, kAbsRx, req, sizeof(req), 600UL);
+        if (r.ok) {
+            snap.pid47Hex = bytesToHex(r.payload);
+        }
+    }
+
+    snap.ok = snap.hasWheelSpeeds || snap.pid06Hex.length() > 0 || snap.pid47Hex.length() > 0;
+    if (!snap.ok) {
+        snap.error = "ABS/VSC ECU (0x7B0) did not respond to Mode 0x21 sensor queries";
+    }
+    return snap;
+}
+
+WriteActionResult ObdProtocol::clearDtcs(uint32_t txId) {
+    WriteActionResult res;
+    res.txId = txId;
+
+    if (txId != 0x7DFUL && txId != 0x7E0UL && txId != 0x7E2UL) {
+        res.blockedBySafety = true;
+        res.error = "clear_dtcs only allows TX IDs 0x7DF, 0x7E0, or 0x7E2";
+        return res;
+    }
+
+    const uint8_t req[1] = {0x04};
+    res.requestBytes = {0x04};
+    const uint32_t expectedRx = (txId == 0x7DFUL) ? 0UL : (txId + 0x08UL);
+    const IsoTpResponse r = isotp_.transceive(txId, expectedRx, req, sizeof(req), 1000UL);
+
+    res.blockedBySafety = r.blockedBySafety;
+    res.timedOut = r.timedOut;
+    res.negativeResponse = r.negativeResponse;
+    res.nrc = r.nrc;
+    res.rxId = r.rxCanId;
+    res.responseBytes = r.payload;
+
+    if (!r.ok) {
+        res.error = r.error;
+        return res;
+    }
+    if (r.payload.empty() || r.payload[0] != 0x44) {
+        res.error = "Unexpected Mode 0x04 response (expected positive SID 0x44)";
+        return res;
+    }
+
+    res.ok = true;
+    return res;
+}
+
+WriteActionResult ObdProtocol::setHvBatteryFan(uint8_t speedStep) {
+    WriteActionResult res;
+    constexpr uint32_t kHvTx = 0x7E2UL;
+    constexpr uint32_t kHvRx = 0x7EAUL;
+    res.txId = kHvTx;
+
+    if (speedStep > 6U) {
+        res.error = "Invalid speed_step: expected integer 0..6 (0=OFF/Auto, 6=Max)";
+        return res;
+    }
+
+    // Toyota KWP2000-over-CAN Mode 0x30 (InputOutputControlByLocalIdentifier):
+    //   LID 0x81 = HV Battery Cooling Fan
+    //   Control option 0x06 = ShortTermAdjustment (steps 1..6), 0x00 = ReturnControlToECU (step 0)
+    const uint8_t ctrlOpt = (speedStep == 0U) ? 0x00U : 0x06U;
+    uint8_t req[4] = {0x30, 0x81, ctrlOpt, speedStep};
+    res.requestBytes.assign(req, req + sizeof(req));
+
+    IsoTpResponse r = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req), 800UL);
+
+    // Some Toyota HV ECU calibrations accept 0x00 as control option for speed steps 1..6
+    if (!r.ok && !r.blockedBySafety && r.negativeResponse && speedStep > 0U &&
+        (r.nrc == 0x12 || r.nrc == 0x31)) {
+        req[2] = 0x00U;
+        res.requestBytes.assign(req, req + sizeof(req));
+        r = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req), 800UL);
+    }
+
+    res.blockedBySafety = r.blockedBySafety;
+    res.timedOut = r.timedOut;
+    res.negativeResponse = r.negativeResponse;
+    res.nrc = r.nrc;
+    res.rxId = r.rxCanId;
+    res.responseBytes = r.payload;
+
+    if (!r.ok) {
+        res.error = r.error;
+        return res;
+    }
+    if (r.payload.empty() || r.payload[0] != 0x70) {
+        res.error = "Unexpected Mode 0x30 response (expected positive SID 0x70)";
+        return res;
+    }
+
+    res.ok = true;
+
+    // Immediately verify actual fan step via verified Read-Only PID 21 8E on 0x7E2
+    const uint8_t fbReq[2] = {0x21, 0x8E};
+    const IsoTpResponse fb = isotp_.transceive(kHvTx, kHvRx, fbReq, sizeof(fbReq), 500UL);
+    if (fb.ok && fb.payload.size() >= 3 && fb.payload[0] == 0x61 && fb.payload[1] == 0x8E) {
+        res.hasReadbackValue = true;
+        res.readbackValue = fb.payload[2];
+    }
+    return res;
+}
+
+WriteActionResult ObdProtocol::calibrateAbsZeroPoint(uint8_t routineId) {
+    WriteActionResult res;
+    constexpr uint32_t kAbsTx = 0x7B0UL;
+    constexpr uint32_t kAbsRx = 0x7B8UL;
+    res.txId = kAbsTx;
+
+    const uint8_t req[2] = {0x31, routineId};
+    res.requestBytes = {0x31, routineId};
+    const IsoTpResponse r = isotp_.transceive(kAbsTx, kAbsRx, req, sizeof(req), 1500UL);
+
+    res.blockedBySafety = r.blockedBySafety;
+    res.timedOut = r.timedOut;
+    res.negativeResponse = r.negativeResponse;
+    res.nrc = r.nrc;
+    res.rxId = r.rxCanId;
+    res.responseBytes = r.payload;
+
+    if (!r.ok) {
+        res.error = r.error;
+        return res;
+    }
+    if (r.payload.empty() || r.payload[0] != 0x71) {
+        res.error = "Unexpected Mode 0x31 response (expected positive SID 0x71)";
+        return res;
+    }
+
+    res.ok = true;
+    return res;
+}
+
 bool ObdProtocol::queryVehicleSpeedCallback(uint8_t& outSpeedKmh, void* ctx) {
     if (ctx == nullptr) {
         return false;

@@ -39,6 +39,31 @@ struct DtcScanResult {
     String error;
 };
 
+struct WriteActionResult {
+    bool ok = false;
+    bool blockedBySafety = false;
+    bool timedOut = false;
+    bool negativeResponse = false;
+    uint8_t nrc = 0;
+    uint32_t txId = 0;
+    uint32_t rxId = 0;
+    std::vector<uint8_t> requestBytes;
+    std::vector<uint8_t> responseBytes;
+    bool hasReadbackValue = false;
+    uint8_t readbackValue = 0;
+    String error;
+};
+
+struct AbsSensorSnapshot {
+    bool ok = false;
+    bool hasWheelSpeeds = false;
+    uint8_t wheelSpeedsRaw[4] = {};  // 0x7B0 21 03
+    String pid03Hex;
+    String pid06Hex;                 // 0x7B0 21 06 (yaw / G sensors)
+    String pid47Hex;                 // 0x7B0 21 47 (steering / yaw bank)
+    String error;
+};
+
 struct YarisHybridStatus {
     bool ok = false;
     bool simulationMode = true;
@@ -124,6 +149,14 @@ public:
                                      uint32_t expectedRxId,
                                      const std::vector<uint8_t>& payload,
                                      uint32_t timeoutMs = kIsoTpDefaultTimeoutMs);
+
+    // Read-Only ABS/VSC sensor snapshot (0x7B0 -> 0x7B8) for pre/post calibration checks
+    AbsSensorSnapshot readAbsSensors();
+
+    // Stage 2 guarded Toyota service procedures (enforced by SafetyPolicy + WriteManager)
+    WriteActionResult clearDtcs(uint32_t txId = 0x7DFUL);
+    WriteActionResult setHvBatteryFan(uint8_t speedStep);
+    WriteActionResult calibrateAbsZeroPoint(uint8_t routineId = 0x01U);
 
     // Local ESP32 speed probe callback for Stage 2 WriteManager (PID 0x0D == 0 km/h check)
     static bool queryVehicleSpeedCallback(uint8_t& outSpeedKmh, void* ctx);

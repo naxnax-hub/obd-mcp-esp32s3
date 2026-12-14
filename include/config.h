@@ -9,7 +9,7 @@ namespace obd_mcp {
 // Firmware & MCP Server Identity
 // =============================================================================
 constexpr const char* kFirmwareName        = "obd-mcp-adapter";
-constexpr const char* kFirmwareVersion     = "1.1.0-stage1";
+constexpr const char* kFirmwareVersion     = "2.0.0-stage2";
 constexpr const char* kMcpProtocolVersion  = "2025-03-26";
 constexpr const char* kDeviceModel         = "XIAO-ESP32S3 + MCP2518FD";
 
@@ -85,10 +85,13 @@ constexpr const char* kFallbackApPassword   = "obdmcp2026"; // >= 8 chars (WPA2)
 constexpr bool kDefaultSimulationMode       = true;       // Safe bench test without car by default
 
 // =============================================================================
-// Stage 2 Reserved Safety Limits (WriteManager)
+// Stage 2 Safety Limits (WriteManager) & Wi-Fi OTA
 // =============================================================================
-constexpr uint32_t kWriteArmMinTimeoutSec   = 5UL;
-constexpr uint32_t kWriteArmMaxTimeoutSec   = 120UL;
-constexpr uint32_t kWriteArmDefaultSec      = 30UL;
+constexpr uint32_t kWriteArmMinTimeoutSec     = 5UL;
+constexpr uint32_t kWriteArmMaxTimeoutSec     = 120UL;
+constexpr uint32_t kWriteArmDefaultSec        = 30UL;
+constexpr uint32_t kWriteSpeedFreshnessMs     = 250UL;   // Avoid duplicate PID 0x0D query within same TX
+constexpr const char* kOtaEndpointPath        = "/ota";
+constexpr const char* kOtaAuthHeaderName      = "X-OTA-Password";
 
 }  // namespace obd_mcp

@@ -208,6 +208,15 @@ void YarisSimulator::handleSingleFrameRequest(uint32_t txId, const uint8_t* payl
         return;
     }
 
+    // OBD-II Mode 0x04 (Clear DTCs — Stage 2 bench test)
+    if (sid == 0x04) {
+        if (txId == 0x7DFUL || txId == 0x7E2UL) {
+            pendingHvDtcPresent_ = false;
+        }
+        enqueueIsoTpResponse(txId, rxId, {0x44});
+        return;
+    }
+
     // OBD-II Mode 0x07 (Pending DTCs)
     if (sid == 0x07) {
         enqueueIsoTpResponse(txId, rxId, buildMode07Response(txId));
@@ -241,6 +250,25 @@ void YarisSimulator::handleSingleFrameRequest(uint32_t txId, const uint8_t* payl
         } else {
             enqueueNegativeResponse(rxId, sid, 0x31);  // RequestOutOfRange
         }
+        return;
+    }
+
+    // Toyota Mode 0x30 (Active Test / IO Control — HV battery cooling fan on 0x7E2)
+    if (sid == 0x30 && txId == 0x7E2UL && len >= 4 && payload[1] == 0x81) {
+        const uint8_t opt = payload[2];
+        const uint8_t step = payload[3];
+        if (step <= 6U && (opt == 0x06U || opt == 0x00U)) {
+            simHvFanStep_ = step;
+            enqueueIsoTpResponse(txId, rxId, {0x70, 0x81, opt, step});
+        } else {
+            enqueueNegativeResponse(rxId, sid, 0x31);
+        }
+        return;
+    }
+
+    // Toyota / UDS Mode 0x31 (RoutineControl — ABS/VSC zero-point calibration on 0x7B0)
+    if (sid == 0x31 && txId == 0x7B0UL && len >= 2) {
+        enqueueIsoTpResponse(txId, rxId, {0x71, payload[1], 0x00});
         return;
     }
 
@@ -335,9 +363,9 @@ std::vector<uint8_t> YarisSimulator::buildMode03Response(uint32_t targetTxId) {
 }
 
 std::vector<uint8_t> YarisSimulator::buildMode07Response(uint32_t targetTxId) {
-    if (targetTxId == 0x7E2UL) {
+    if (targetTxId == 0x7E2UL && pendingHvDtcPresent_) {
         // Simulated informational pending hybrid DTC on HV ECU (P0A7F) so bench tests
-        // can verify Mode 0x07 DTC parsing end-to-end.
+        // can verify Mode 0x07 DTC parsing and Stage 2 Mode 0x04 clearing end-to-end.
         // P0A7F = 0b00 (P) | 0x0A, 0x7F -> bytes 0x0A, 0x7F
         return {0x47, 0x01, 0x0A, 0x7F};
     }
@@ -476,6 +504,11 @@ std::vector<uint8_t> YarisSimulator::buildToyotaMode21Response(uint32_t targetTx
             };
         }
 
+        if (pid == 0x8E) {
+            // HV Battery Cooling Fan actual speed step (0..6, live-verified PID 21 8E)
+            return {0x61, 0x8E, simHvFanStep_};
+        }
+
         if (pid == 0x98) {
             // HV Battery Pack Current, WIN/WOUT Limits, Delta-SOC & SOC stats (10 bytes)
             // Techstream convention: >0 = discharging in EV READY standstill (~ +1.65 A)
@@ -495,10 +528,20 @@ std::vector<uint8_t> YarisSimulator::buildToyotaMode21Response(uint32_t targetTx
         }
     }
 
-    // ABS / VSC ECU (0x7B0 -> 0x7B8)
-    if (targetTxId == 0x7B0UL && pid == 0x01) {
-        // 4 wheel speeds = 0 km/h, steering angle = 0.0 deg, yaw rate = 0.0 deg/s
-        return {0x61, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    // ABS / VSC ECU (0x7B0 -> 0x7B8) — verified live PIDs on 2017 Yaris Hybrid
+    if (targetTxId == 0x7B0UL) {
+        if (pid == 0x03) {
+            return {0x61, 0x03, 0x00, 0x00, 0x00, 0x00};  // 4 wheel speeds = 0 km/h
+        }
+        if (pid == 0x06) {
+            return {0x61, 0x06, 0x80, 0x80, 0x7F, 0xD3};  // Yaw rate & G-sensors centered
+        }
+        if (pid == 0x47) {
+            return {0x61, 0x47, 0x00, 0xFE, 0x80, 0x7F, 0xD3};  // Steering/yaw sensor bank
+        }
+        if (pid == 0x01) {
+            return {0x61, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+        }
     }
 
     // Combination Meter (0x7C0 -> 0x7C8)
