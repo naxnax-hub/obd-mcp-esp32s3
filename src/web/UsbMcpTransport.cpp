@@ -64,15 +64,20 @@ void UsbMcpTransport::handleLine(const String& rawLine) {
     if (line.equalsIgnoreCase("status")) {
         String statusJson;
         mcp_.buildAdapterStatusJson(statusJson, true);
-        Serial.println(statusJson);
+        statusJson += '\n';
+        Serial.write(reinterpret_cast<const uint8_t*>(statusJson.c_str()), statusJson.length());
+        Serial.flush();
         return;
     }
 
     String responseJson;
     const JsonRpcOutcome outcome = mcp_.processJsonRpc(line, responseJson);
     if (outcome != JsonRpcOutcome::NOTIFICATION && responseJson.length() > 0) {
-        // MCP stdio / NDJSON: strictly one compact JSON object per line
-        Serial.println(responseJson);
+        // MCP stdio / NDJSON: strictly one compact JSON object per line, sent
+        // in a single atomic HWCDC write + flush to prevent USB CDC truncation.
+        responseJson += '\n';
+        Serial.write(reinterpret_cast<const uint8_t*>(responseJson.c_str()), responseJson.length());
+        Serial.flush();
     }
 }
 

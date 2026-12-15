@@ -90,6 +90,14 @@ void activateWifiMode() {
 }  // namespace
 
 void setup() {
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+    // Enlarge HWCDC buffers BEFORE Serial.begin() (defaults are only 256 B).
+    // Keeps large NDJSON MCP replies (e.g. tools/list ~6.4 KB) atomic in the TX
+    // ring buffer and avoids HWCDC::write()'s multi-chunk ISR stall/truncation.
+    Serial.setRxBufferSize(2048);
+    Serial.setTxBufferSize(16384);
+    Serial.setTxTimeoutMs(500);
+#endif
     Serial.begin(115200);
 
     // 1. Determine initial transport BEFORE emitting any Serial logs or enabling Wi-Fi

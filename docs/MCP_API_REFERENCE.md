@@ -12,7 +12,7 @@
 * `initialize` — согласование версии протокола (`2024-*` / `2025-*`) и выдача `capabilities` / `serverInfo`.
 * `notifications/initialized` (без `id`) — подтверждение инициализации (HTTP `202` по Wi-Fi, тишина по USB-Serial).
 * `ping` — keepalive (`{}` в `result`).
-* `tools/list` — список всех 6 инструментов Этапа 1 с JSON Schema и `annotations`.
+* `tools/list` — список всех 11 MCP-инструментов (6 Read-Only Этапа 1 + 5 инструментов Этапа 2) с JSON Schema и `annotations`.
 * `tools/call` — вызов инструмента; результат возвращается в `result.content[0].text` (JSON) с флагом `result.isError`.
 
 ---

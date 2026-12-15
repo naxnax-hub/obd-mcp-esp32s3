@@ -5,8 +5,8 @@
 Адаптер позволяет напрямую подключать AI-ассистентов и MCP-клиенты (Claude Desktop, Cursor, VS Code, Antigravity, MCP Inspector и др.) к автомобилю **без промежуточного ELM327-моста**, как по **USB-C (NDJSON / stdio)**, так и по **Wi-Fi (Streamable HTTP `POST /mcp`)**.
 
 > [!IMPORTANT]
-> **Статус прошивки — Этап 2 (`2.0.0-stage2`, `READ_ONLY` при старте + защищённые процедуры Toyota + Wi-Fi OTA):**
-> При каждом включении адаптер стартует в строгом `READ_ONLY`. Сервисные команды Этапа 2 (`Mode 0x04` сброс DTC, `Mode 0x30` вентилятор ВВБ, `Mode 0x31` калибровка ABS `0x7B0`) защищены тремя предохранителями `WriteManager` (временный `arm_write_mode`, автотаймер и локальная проверка внутри ESP32 `PID 0x0D == 0 км/ч`). Чтение и Wi-Fi режим проверены на живой **2017 Toyota Yaris Hybrid (XP130)** (>1000 CAN-кадров, `REC = 0, TEC = 0`, 120 мс по Wi-Fi).
+> **Статус прошивки — Этап 2 (`2.0.0-stage2`, прошит и проверен на реальном железе):**
+> При каждом включении адаптер стартует в строгом `READ_ONLY`. Сервисные команды Этапа 2 (`Mode 0x04` сброс DTC, `Mode 0x30` вентилятор ВВБ, `Mode 0x31` калибровка ABS `0x7B0`) защищены тремя предохранителями `WriteManager` (временный `arm_write_mode`, автотаймер и локальная проверка внутри ESP32 `PID 0x0D == 0 км/ч`) и на 100% подтверждены стендовым тестом на `XIAO ESP32S3 + MCP2518FD` (`tools/test_stage2_usb.py`). Чтение, Wi-Fi режим и 14-минутный дорожный тест подтверждены на живой **2017 Toyota Yaris Hybrid (XP130)** (`21 133` CAN-кадров, `REC = 0, TEC = 0`, ~120 мс по Wi-Fi, 0 ошибок).
 
 ---
 
@@ -24,9 +24,9 @@
 * **Профиль 2017 Toyota Yaris Hybrid (XP130 / NHP130):**
   * Классический `CAN 2.0B` на 500 кбит/с, стандартные OBD-II `Mode 0x01 / 0x03 / 0x07 / 0x09` + фирменные расширенные запросы Toyota `Mode 0x21` к HV ECU (`0x7E2 → 0x7EA`), ECM (`0x7E0 → 0x7E8`), ABS/VSC (`0x7B0`), Combination Meter (`0x7C0`).
   * Встроенный **реалистичный симулятор Yaris Hybrid** (включён по умолчанию для тестов на столе без машины), генерирующий настоящие 8-байтовые CAN-кадры с многокадровой ISO-TP сегментацией.
-* **Перспектива CAN-FD / UDS и Этапа 2 (`WriteManager`):**
-  * `CanDriver` и `IsoTpTransport` уже готовы к `CAN-FD (500 кбит/с / 2 Мбит/с)` и `UDS (ISO 14229)` для автомобилей 2023–2026 годов.
-  * Архитектурный модуль `WriteManager` подготовлен под будущие сервисные процедуры Toyota (`Mode 0x04`, `0x30`, `0x31`) с тремя предохранителями: возврат в `READ_ONLY` при каждом включении питания, временная разблокировка по таймеру и локальная проверка внутри ESP32 `PID 0x0D == 0 км/ч`.
+* **Этап 2 (`WriteManager`, Wi-Fi OTA) и перспектива Этапа 3 (CAN-FD / UDS):**
+  * `WriteManager` активен (`OBD_MCP_ENABLE_STAGE2_WRITES=1`) для сервисных процедур Toyota (`Mode 0x04`, `0x30`, `0x31`) со всеми тремя предохранителями (старт в `READ_ONLY`, временная разблокировка по таймеру и локальная проверка `PID 0x0D == 0 км/ч`), плюс защищённый Wi-Fi OTA (`POST /ota`).
+  * `CanDriver` и `IsoTpTransport` готовы к Этапу 3 — переключению профиля `CAN 2.0B ↔ CAN-FD (500 кбит/с / 2 Мбит/с)` и универсальному `UDS (ISO 14229)` для автомобилей 2023–2026 годов.
 
 ---
 
@@ -81,7 +81,7 @@ flowchart LR
 │   ├── main.cpp                     # Точка входа и автомат переключения USB-C ↔ Wi-Fi
 │   ├── can/CanDriver.{h,cpp}        # Проверка SPI (OSC 0xE00), замер кварца (CiTBC), ACAN2517FD
 │   ├── safety/SafetyPolicy.{h,cpp}  # Жёсткий белый список CAN ID и Read-Only сервисов
-│   ├── safety/WriteManager.{h,cpp}  # Архитектурный задел Этапа 2 (таймер, PID 0x0D == 0 км/ч)
+│   ├── safety/WriteManager.{h,cpp}  # Этап 2: 3 предохранителя записи (старт READ_ONLY, таймер, 0 км/ч)
 │   ├── transport/IsoTpTransport.{h,cpp} # ISO 15765-2 (SF, FF → авто FC 0x30 → сборка CF)
 │   ├── obd/ObdProtocol.{h,cpp}      # Mode 01, DTC Mode 03/07, Toyota Yaris Hybrid Mode 0x21
 │   ├── sim/YarisSimulator.{h,cpp}   # Симулятор 2017 Toyota Yaris Hybrid (XP130) с реальным ISO-TP
@@ -95,7 +95,8 @@ flowchart LR
 │       └── UsbMcpTransport.{h,cpp}  # Построчный MCP (NDJSON) поверх USB-C Serial
 ├── tools/
 │   ├── usb_mcp_bridge.py            # Лёгкий stdio ↔ COM мостик для подключения USB-C к MCP-клиенту
-│   └── ota_flash.py                 # Беспроводная прошивка firmware.bin по Wi-Fi OTA (POST /ota)
+│   ├── ota_flash.py                 # Беспроводная прошивка firmware.bin по Wi-Fi OTA (POST /ota)
+│   └── test_stage2_usb.py           # Автотест Этапа 2 и предохранителей безопасности по USB-C
 └── docs/
     ├── HARDWARE_BUILD_GUIDE.md      # Подробное руководство по сборке, пайке и проверке питания
     └── MCP_API_REFERENCE.md         # Спецификация MCP-инструментов, примеры JSON-RPC и план Этапа 2
@@ -178,7 +179,7 @@ pio run -t upload
 
 ---
 
-## Доступные MCP-инструменты (Этап 1)
+## Доступные MCP-инструменты (11 инструментов: Этап 1 + Этап 2)
 
 Подробные схемы аргументов и примеры JSON-RPC: **[`docs/MCP_API_REFERENCE.md`](docs/MCP_API_REFERENCE.md)**
 
@@ -204,7 +205,17 @@ pio run -t upload
 * Проверка `SafetyPolicy::validateCanTxFrame()` выполняется на **каждом** исходящем кадре внутри `CanDriver::sendFrame()`.
 * **Разрешённые TX CAN ID:** `0x7DF`, `0x7E0–0x7E7`, `0x7B0`, `0x7C0`, `0x7C4`.
 * **Разрешённые сервисы:** `0x01`, `0x02`, `0x03`, `0x07`, `0x09`, `0x0A`, `0x19`, `0x21`, `0x22`, `0x3E` (+ ISO-TP Flow Control `0x30–0x32` исключительно на физические ECU из белого списка).
-* Попытки отправить `Mode 0x04` (сброс DTC), `Mode 0x30` (управление вентилятором), `Mode 0x31` (калибровка) или любой неразрешённый CAN ID блокируются с флагом `"blocked_by_safety": true`.
+* В режиме `READ_ONLY` любые попытки отправить `Mode 0x04` (сброс DTC), `Mode 0x30` (управление вентилятором), `Mode 0x31` (калибровка) или любой неразрешённый CAN ID блокируются с флагом `"blocked_by_safety": true`.
+* Даже при активном `WRITE_ARMED` универсальный `query_isotp_readonly` пропускает **только Read-Only SID**, а опасные сервисы вроде `Mode 0x2E` (кодирование/EEPROM) заблокированы всегда.
+
+---
+
+## Текущий прогресс и дорожная карта
+
+- [x] **Этап 1 (`v1.1.0-stage1`):** стендовый тест USB-C, автономный 12 В Wi-Fi, калибровка Toyota Yaris Hybrid `Mode 0x21/0x01`, 14-минутный дорожный тест (`21 133` кадров CAN, `REC=0, TEC=0`).
+- [x] **Этап 2 (`v2.0.0-stage2`):** `WriteManager` с 3 предохранителями, `clear_dtcs`, `set_hv_battery_fan`, `calibrate_abs_zero_point`, защищённый Wi-Fi OTA (`POST /ota`), `WiFi.setSleep(false)` — прошито и на 100% проверено на `XIAO ESP32S3 + MCP2518FD` (`tools/test_stage2_usb.py`).
+- [ ] **Следующий шаг:** проверка Wi-Fi OTA (`tools/ota_flash.py`) и живой тест `set_hv_battery_fan` на 2017 Yaris Hybrid (в `P`, `0 км/ч`).
+- [ ] **Этап 3 (перспектива):** переключение профиля `CAN 2.0B ↔ CAN-FD (500k/2M)` и универсальные UDS-инструменты (`Mode 0x22`, `Mode 0x19`) для новых авто (2023–2026 / VAG).
 
 ---
 
