@@ -1,0 +1,630 @@
+{
+  "format": "solidcraft/93",
+  "name": "obd_mcp_case_glue",
+  "units": "mm",
+  "params": [
+    {
+      "name": "body_w",
+      "expr": "48.4",
+      "unit": "mm",
+      "comment": "Outer width X (45..66 mm)",
+      "model": false
+    },
+    {
+      "name": "body_l",
+      "expr": "76 mm",
+      "unit": "mm",
+      "comment": "Outer length Y (66..110 mm)",
+      "model": false
+    },
+    {
+      "name": "body_h",
+      "expr": "26 mm",
+      "unit": "mm",
+      "comment": "Total outer height Z (22..40 mm)",
+      "model": false
+    },
+    {
+      "name": "half_h",
+      "expr": "body_h / 2",
+      "unit": "mm",
+      "comment": "Derived half height (split plane Z)",
+      "model": false
+    },
+    {
+      "name": "wall",
+      "expr": "2.6",
+      "unit": "mm",
+      "comment": "Side and rear wall thickness (2.2..3.6 mm)",
+      "model": false
+    },
+    {
+      "name": "wall_front",
+      "expr": "1.8 mm",
+      "unit": "mm",
+      "comment": "Front clamping wall entering OBD plug groove (1.4..2.2 mm)",
+      "model": false
+    },
+    {
+      "name": "wall_z",
+      "expr": "2.2 mm",
+      "unit": "mm",
+      "comment": "Bottom floor & top roof thickness (1.8..3.5 mm)",
+      "model": false
+    },
+    {
+      "name": "corner_r",
+      "expr": "2.5",
+      "unit": "mm",
+      "comment": "Outer vertical corner fillet radius (1.5..5.0 mm)",
+      "model": false
+    },
+    {
+      "name": "obd_neck_w",
+      "expr": "37.6 mm",
+      "unit": "mm",
+      "comment": "OBD J1962M groove neck width X (36.0..39.5 mm)",
+      "model": false
+    },
+    {
+      "name": "obd_neck_h",
+      "expr": "16.0 mm",
+      "unit": "mm",
+      "comment": "OBD J1962M groove neck height Z (14.5..18.0 mm)",
+      "model": false
+    },
+    {
+      "name": "usb_w",
+      "expr": "12.6 mm",
+      "unit": "mm",
+      "comment": "Rear USB-C cable cutout width (10.0..15.0 mm)",
+      "model": false
+    },
+    {
+      "name": "usb_h",
+      "expr": "8.0 mm",
+      "unit": "mm",
+      "comment": "Rear USB-C cable cutout height (6.5..10.5 mm)",
+      "model": false
+    },
+    {
+      "name": "xiao_l",
+      "expr": "21.5 mm",
+      "unit": "mm",
+      "comment": "XIAO ESP32S3 board length (20.5..23.0 mm)",
+      "model": false
+    },
+    {
+      "name": "xiao_ped_w",
+      "expr": "11.0 mm",
+      "unit": "mm",
+      "comment": "XIAO center support pedestal width (leaves side solder pads clear)",
+      "model": false
+    },
+    {
+      "name": "lip_h",
+      "expr": "2.6 mm",
+      "unit": "mm",
+      "comment": "Perimeter glue tongue height above split plane (1.8..4.0 mm)",
+      "model": false
+    },
+    {
+      "name": "lip_t",
+      "expr": "1.1 mm",
+      "unit": "mm",
+      "comment": "Perimeter glue tongue thickness (0.9..1.4 mm)",
+      "model": false
+    },
+    {
+      "name": "lip_clear",
+      "expr": "0.25 mm",
+      "unit": "mm",
+      "comment": "Glue lip mating clearance for FDM printing (0.15..0.40 mm)",
+      "model": false
+    },
+    {
+      "name": "lip_front_gap",
+      "expr": "3.6 mm",
+      "unit": "mm",
+      "comment": "Front setback of side glue tongues behind OBD rear flange (2.5..6.0 mm)",
+      "model": false
+    },
+    {
+      "name": "in_w",
+      "expr": "body_w - 2 * wall",
+      "unit": "mm",
+      "comment": "Derived internal cavity width",
+      "model": false
+    },
+    {
+      "name": "in_l",
+      "expr": "body_l - wall_front - wall",
+      "unit": "mm",
+      "comment": "Derived internal cavity length",
+      "model": false
+    },
+    {
+      "name": "in_cy",
+      "expr": "(wall_front - wall) / 2",
+      "unit": "mm",
+      "comment": "Derived internal cavity Y center",
+      "model": false
+    }
+  ],
+  "features": [
+    {
+      "id": 1,
+      "name": "BottomOuter",
+      "suppressed": false,
+      "body_names": [
+        "BottomShell"
+      ],
+      "requested_body_names": [
+        "BottomShell"
+      ],
+      "param_names": [
+        "d1",
+        "d2",
+        "d3"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        0.0,
+        "half_h / 2"
+      ],
+      "length": "body_w",
+      "width": "body_l",
+      "height": "half_h",
+      "operation": "new_body",
+      "centred": true
+    },
+    {
+      "id": 2,
+      "name": "BottomCorners",
+      "suppressed": false,
+      "param_names": [
+        "d4"
+      ],
+      "edge_refs": [
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-24.0, -38.0, 0.0],
+          "max": [24.0, 38.0, 13.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-24.0, -38.0, 0.0],
+          "max": [24.0, 38.0, 13.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-24.0, -38.0, 0.0],
+          "max": [24.0, 38.0, 13.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-24.0, -38.0, 0.0],
+          "max": [24.0, 38.0, 13.0]
+        }
+      ],
+      "edge_names": [
+        "F1:+x|F1:+y",
+        "F1:+y|F1:-x",
+        "F1:+x|F1:-y",
+        "F1:-x|F1:-y"
+      ],
+      "type": "fillet",
+      "edges": [
+        [24.0, 38.0, 6.5],
+        [-24.0, 38.0, 6.5],
+        [24.0, -38.0, 6.5],
+        [-24.0, -38.0, 6.5]
+      ],
+      "radius": "corner_r",
+      "turn": "auto",
+      "overflow": "keep_edges"
+    },
+    {
+      "id": 3,
+      "name": "TopOuter",
+      "suppressed": false,
+      "body_names": [
+        "TopShell"
+      ],
+      "requested_body_names": [
+        "TopShell"
+      ],
+      "param_names": [
+        "d5",
+        "d6",
+        "d7"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        0.0,
+        "half_h + half_h / 2"
+      ],
+      "length": "body_w",
+      "width": "body_l",
+      "height": "half_h",
+      "operation": "new_body",
+      "centred": true
+    },
+    {
+      "id": 4,
+      "name": "TopCorners",
+      "suppressed": false,
+      "param_names": [
+        "d8"
+      ],
+      "edge_refs": [
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-24.0, -38.0, 13.0],
+          "max": [24.0, 38.0, 26.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-24.0, -38.0, 13.0],
+          "max": [24.0, 38.0, 26.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-24.0, -38.0, 13.0],
+          "max": [24.0, 38.0, 26.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-24.0, -38.0, 13.0],
+          "max": [24.0, 38.0, 26.0]
+        }
+      ],
+      "edge_names": [
+        "F3:+x|F3:+y",
+        "F3:+y|F3:-x",
+        "F3:+x|F3:-y",
+        "F3:-x|F3:-y"
+      ],
+      "type": "fillet",
+      "edges": [
+        [24.0, 38.0, 19.5],
+        [-24.0, 38.0, 19.5],
+        [24.0, -38.0, 19.5],
+        [-24.0, -38.0, 19.5]
+      ],
+      "radius": "corner_r",
+      "body": "TopShell",
+      "turn": "auto",
+      "overflow": "keep_edges"
+    },
+    {
+      "id": 5,
+      "name": "BottomCavity",
+      "suppressed": false,
+      "param_names": [
+        "d9",
+        "d10",
+        "d11"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "in_cy",
+        "wall_z + (half_h - wall_z + 2 mm) / 2"
+      ],
+      "length": "in_w",
+      "width": "in_l",
+      "height": "half_h - wall_z + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 6,
+      "name": "TopCavity",
+      "suppressed": false,
+      "param_names": [
+        "d12",
+        "d13",
+        "d14"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "in_cy",
+        "body_h - wall_z - (half_h - wall_z + 2 mm) / 2"
+      ],
+      "length": "in_w",
+      "width": "in_l",
+      "height": "half_h - wall_z + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 7,
+      "name": "BottomObdGrooveSlot",
+      "suppressed": false,
+      "param_names": [
+        "d15",
+        "d16",
+        "d17"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "-body_l / 2 + wall_front / 2",
+        "half_h - obd_neck_h / 2 + (obd_neck_h / 2 + 2 mm) / 2"
+      ],
+      "length": "obd_neck_w",
+      "width": "wall_front + 4 mm",
+      "height": "obd_neck_h / 2 + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 8,
+      "name": "TopObdGrooveSlot",
+      "suppressed": false,
+      "param_names": [
+        "d18",
+        "d19",
+        "d20"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "-body_l / 2 + wall_front / 2",
+        "half_h + obd_neck_h / 2 - (obd_neck_h / 2 + 2 mm) / 2"
+      ],
+      "length": "obd_neck_w",
+      "width": "wall_front + 4 mm",
+      "height": "obd_neck_h / 2 + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 9,
+      "name": "BottomUsbCutout",
+      "suppressed": false,
+      "param_names": [
+        "d21",
+        "d22",
+        "d23"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "body_l / 2 - wall / 2",
+        "half_h - usb_h / 2 + (usb_h / 2 + 2 mm) / 2"
+      ],
+      "length": "usb_w",
+      "width": "wall + 4 mm",
+      "height": "usb_h / 2 + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 10,
+      "name": "TopUsbCutout",
+      "suppressed": false,
+      "param_names": [
+        "d24",
+        "d25",
+        "d26"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "body_l / 2 - wall / 2",
+        "half_h + usb_h / 2 - (usb_h / 2 + 2 mm) / 2"
+      ],
+      "length": "usb_w",
+      "width": "wall + 4 mm",
+      "height": "usb_h / 2 + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 11,
+      "name": "XiaoPedestal",
+      "suppressed": false,
+      "param_names": [
+        "d27",
+        "d28",
+        "d29"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "body_l / 2 - wall - (xiao_l - 0.6 mm) / 2",
+        "wall_z - 0.8 mm + (half_h - 2.6 mm - wall_z + 0.8 mm) / 2"
+      ],
+      "length": "xiao_ped_w",
+      "width": "xiao_l + 0.6 mm",
+      "height": "half_h - 2.6 mm - wall_z + 0.8 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 12,
+      "name": "XiaoFrontStop",
+      "suppressed": false,
+      "param_names": [
+        "d30",
+        "d31",
+        "d32"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "body_l / 2 - wall - xiao_l - 0.75 mm",
+        "wall_z - 0.8 mm + (half_h - 0.4 mm - wall_z + 0.8 mm) / 2"
+      ],
+      "length": "xiao_ped_w",
+      "width": "2.5 mm",
+      "height": "half_h - 0.4 mm - wall_z + 0.8 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 13,
+      "name": "RightGlueLip",
+      "suppressed": false,
+      "param_names": [
+        "d33",
+        "d34",
+        "d35"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        "body_w / 2 - wall - 0.2 mm + lip_t / 2",
+        "(wall_front - wall + lip_front_gap - 0.2 mm + lip_t) / 2",
+        "half_h + (lip_h - 0.8 mm) / 2"
+      ],
+      "length": "lip_t",
+      "width": "body_l - wall_front - wall - lip_front_gap - 0.2 mm + lip_t",
+      "height": "lip_h + 0.8 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 14,
+      "name": "LeftGlueLip",
+      "suppressed": false,
+      "param_names": [
+        "d36",
+        "d37",
+        "d38"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        "-(body_w / 2 - wall - 0.2 mm + lip_t / 2)",
+        "(wall_front - wall + lip_front_gap - 0.2 mm + lip_t) / 2",
+        "half_h + (lip_h - 0.8 mm) / 2"
+      ],
+      "length": "lip_t",
+      "width": "body_l - wall_front - wall - lip_front_gap - 0.2 mm + lip_t",
+      "height": "lip_h + 0.8 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 15,
+      "name": "RearRightGlueLip",
+      "suppressed": false,
+      "param_names": [
+        "d39",
+        "d40",
+        "d41"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        "(body_w / 2 - wall - 0.2 mm + lip_t + usb_w / 2 + 1.0 mm) / 2",
+        "body_l / 2 - wall - 0.2 mm + lip_t / 2",
+        "half_h + (lip_h - 0.8 mm) / 2"
+      ],
+      "length": "body_w / 2 - wall - 0.2 mm + lip_t - (usb_w / 2 + 1.0 mm)",
+      "width": "lip_t",
+      "height": "lip_h + 0.8 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 16,
+      "name": "RearLeftGlueLip",
+      "suppressed": false,
+      "param_names": [
+        "d42",
+        "d43",
+        "d44"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        "-(body_w / 2 - wall - 0.2 mm + lip_t + usb_w / 2 + 1.0 mm) / 2",
+        "body_l / 2 - wall - 0.2 mm + lip_t / 2",
+        "half_h + (lip_h - 0.8 mm) / 2"
+      ],
+      "length": "body_w / 2 - wall - 0.2 mm + lip_t - (usb_w / 2 + 1.0 mm)",
+      "width": "lip_t",
+      "height": "lip_h + 0.8 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 17,
+      "name": "TopGlueGroove",
+      "suppressed": false,
+      "param_names": [
+        "d45",
+        "d46",
+        "d47"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "(wall_front - wall + lip_front_gap - lip_clear - 0.2 mm + lip_t + lip_clear) / 2",
+        "half_h + (lip_h - 0.7 mm) / 2"
+      ],
+      "length": "body_w - 2 * wall - 0.4 mm + 2 * lip_t + 2 * lip_clear",
+      "width": "body_l - wall_front - wall - lip_front_gap + 2 * lip_clear - 0.2 mm + lip_t",
+      "height": "lip_h + 1.3 mm",
+      "operation": "cut",
+      "centred": true
+    }
+  ],
+  "next_id": 18,
+  "next_component_color_index": 0,
+  "favorites": [
+    "body_h",
+    "body_l",
+    "body_w",
+    "lip_clear",
+    "lip_h",
+    "obd_neck_h",
+    "obd_neck_w",
+    "usb_h",
+    "usb_w",
+    "wall",
+    "wall_front"
+  ]
+}

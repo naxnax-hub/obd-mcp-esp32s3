@@ -1,0 +1,1025 @@
+{
+  "format": "solidcraft/93",
+  "name": "obd_mcp_case_screws",
+  "units": "mm",
+  "params": [
+    {
+      "name": "body_w",
+      "expr": "56",
+      "unit": "mm",
+      "comment": "Outer width X (48..70 mm)",
+      "model": false
+    },
+    {
+      "name": "body_l",
+      "expr": "78 mm",
+      "unit": "mm",
+      "comment": "Outer length Y (68..110 mm)",
+      "model": false
+    },
+    {
+      "name": "body_h",
+      "expr": "26 mm",
+      "unit": "mm",
+      "comment": "Total outer height Z (22..40 mm)",
+      "model": false
+    },
+    {
+      "name": "half_h",
+      "expr": "body_h / 2",
+      "unit": "mm",
+      "comment": "Derived half height (split plane Z)",
+      "model": false
+    },
+    {
+      "name": "wall",
+      "expr": "2.4 mm",
+      "unit": "mm",
+      "comment": "Side and rear wall thickness (2.0..3.6 mm)",
+      "model": false
+    },
+    {
+      "name": "wall_front",
+      "expr": "1.8 mm",
+      "unit": "mm",
+      "comment": "Front clamping wall entering OBD plug groove (1.4..2.2 mm)",
+      "model": false
+    },
+    {
+      "name": "wall_z",
+      "expr": "2.2 mm",
+      "unit": "mm",
+      "comment": "Bottom floor & top roof thickness (1.8..3.5 mm)",
+      "model": false
+    },
+    {
+      "name": "corner_r",
+      "expr": "3.0 mm",
+      "unit": "mm",
+      "comment": "Outer vertical corner fillet radius (1.5..5.0 mm)",
+      "model": false
+    },
+    {
+      "name": "obd_neck_w",
+      "expr": "37.6 mm",
+      "unit": "mm",
+      "comment": "OBD J1962M groove neck width X (36.0..39.5 mm)",
+      "model": false
+    },
+    {
+      "name": "obd_neck_h",
+      "expr": "16.0 mm",
+      "unit": "mm",
+      "comment": "OBD J1962M groove neck height Z (14.5..18.0 mm)",
+      "model": false
+    },
+    {
+      "name": "obd_flange_clear",
+      "expr": "4.5",
+      "unit": "mm",
+      "comment": "Clearance behind front wall for OBD rear flange (2.0..6.0 mm)",
+      "model": false
+    },
+    {
+      "name": "usb_w",
+      "expr": "12.6 mm",
+      "unit": "mm",
+      "comment": "Rear USB-C cable cutout width (10.0..15.0 mm)",
+      "model": false
+    },
+    {
+      "name": "usb_h",
+      "expr": "8.0 mm",
+      "unit": "mm",
+      "comment": "Rear USB-C cable cutout height (6.5..10.5 mm)",
+      "model": false
+    },
+    {
+      "name": "xiao_l",
+      "expr": "21.5 mm",
+      "unit": "mm",
+      "comment": "XIAO ESP32S3 board length (20.5..23.0 mm)",
+      "model": false
+    },
+    {
+      "name": "xiao_ped_w",
+      "expr": "11.0 mm",
+      "unit": "mm",
+      "comment": "XIAO center support pedestal width (leaves side solder pads clear)",
+      "model": false
+    },
+    {
+      "name": "boss_od",
+      "expr": "6.8 mm",
+      "unit": "mm",
+      "comment": "M3 screw boss outer diameter (6.0..8.0 mm)",
+      "model": false
+    },
+    {
+      "name": "screw_pilot",
+      "expr": "2.6 mm",
+      "unit": "mm",
+      "comment": "Bottom pilot hole diameter for M3 screw/self-tapper (2.2..3.0 mm)",
+      "model": false
+    },
+    {
+      "name": "screw_clear",
+      "expr": "3.4 mm",
+      "unit": "mm",
+      "comment": "Top clearance hole diameter for M3 screw (3.0..3.8 mm)",
+      "model": false
+    },
+    {
+      "name": "screw_cs",
+      "expr": "6.2 mm",
+      "unit": "mm",
+      "comment": "Top 90-deg countersink diameter for M3 flathead screw (5.6..7.0 mm)",
+      "model": false
+    },
+    {
+      "name": "in_w",
+      "expr": "body_w - 2 * wall",
+      "unit": "mm",
+      "comment": "Derived internal cavity width",
+      "model": false
+    },
+    {
+      "name": "in_l",
+      "expr": "body_l - wall_front - wall",
+      "unit": "mm",
+      "comment": "Derived internal cavity length",
+      "model": false
+    },
+    {
+      "name": "in_cy",
+      "expr": "(wall_front - wall) / 2",
+      "unit": "mm",
+      "comment": "Derived internal cavity Y center",
+      "model": false
+    },
+    {
+      "name": "screw_x",
+      "expr": "body_w / 2 - wall - boss_od / 2 + 0.4 mm",
+      "unit": "mm",
+      "comment": "Derived screw boss X offset",
+      "model": false
+    },
+    {
+      "name": "screw_y_rear",
+      "expr": "body_l / 2 - wall - boss_od / 2 + 0.4 mm",
+      "unit": "mm",
+      "comment": "Derived rear screw boss Y coordinate",
+      "model": false
+    },
+    {
+      "name": "screw_y_front",
+      "expr": "-(body_l / 2 - wall_front - obd_flange_clear - boss_od / 2)",
+      "unit": "mm",
+      "comment": "Derived front screw boss Y coordinate (behind OBD rear flange)",
+      "model": false
+    }
+  ],
+  "features": [
+    {
+      "id": 1,
+      "name": "BottomOuter",
+      "suppressed": false,
+      "body_names": [
+        "BottomShell"
+      ],
+      "requested_body_names": [
+        "BottomShell"
+      ],
+      "param_names": [
+        "d1",
+        "d2",
+        "d3"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        0.0,
+        "half_h / 2"
+      ],
+      "length": "body_w",
+      "width": "body_l",
+      "height": "half_h",
+      "operation": "new_body",
+      "centred": true
+    },
+    {
+      "id": 2,
+      "name": "BottomCorners",
+      "suppressed": false,
+      "param_names": [
+        "d4"
+      ],
+      "edge_refs": [
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-27.0, -39.0, 0.0],
+          "max": [27.0, 39.0, 13.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-27.0, -39.0, 0.0],
+          "max": [27.0, 39.0, 13.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-27.0, -39.0, 0.0],
+          "max": [27.0, 39.0, 13.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-27.0, -39.0, 0.0],
+          "max": [27.0, 39.0, 13.0]
+        }
+      ],
+      "edge_names": [
+        "F1:+x|F1:+y",
+        "F1:+y|F1:-x",
+        "F1:+x|F1:-y",
+        "F1:-x|F1:-y"
+      ],
+      "type": "fillet",
+      "edges": [
+        [27.0, 39.0, 6.5],
+        [-27.0, 39.0, 6.5],
+        [27.0, -39.0, 6.5],
+        [-27.0, -39.0, 6.5]
+      ],
+      "radius": "corner_r",
+      "turn": "auto",
+      "overflow": "keep_edges"
+    },
+    {
+      "id": 3,
+      "name": "TopOuter",
+      "suppressed": false,
+      "body_names": [
+        "TopShell"
+      ],
+      "requested_body_names": [
+        "TopShell"
+      ],
+      "param_names": [
+        "d5",
+        "d6",
+        "d7"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        0.0,
+        "half_h + half_h / 2"
+      ],
+      "length": "body_w",
+      "width": "body_l",
+      "height": "half_h",
+      "operation": "new_body",
+      "centred": true
+    },
+    {
+      "id": 4,
+      "name": "TopCorners",
+      "suppressed": false,
+      "param_names": [
+        "d8"
+      ],
+      "edge_refs": [
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-27.0, -39.0, 13.0],
+          "max": [27.0, 39.0, 26.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-27.0, -39.0, 13.0],
+          "max": [27.0, 39.0, 26.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-27.0, -39.0, 13.0],
+          "max": [27.0, 39.0, 26.0]
+        },
+        {
+          "dir": [0.0, 0.0, 1.0],
+          "min": [-27.0, -39.0, 13.0],
+          "max": [27.0, 39.0, 26.0]
+        }
+      ],
+      "edge_names": [
+        "F3:+x|F3:+y",
+        "F3:+y|F3:-x",
+        "F3:+x|F3:-y",
+        "F3:-x|F3:-y"
+      ],
+      "type": "fillet",
+      "edges": [
+        [27.0, 39.0, 19.5],
+        [-27.0, 39.0, 19.5],
+        [27.0, -39.0, 19.5],
+        [-27.0, -39.0, 19.5]
+      ],
+      "radius": "corner_r",
+      "body": "TopShell",
+      "turn": "auto",
+      "overflow": "keep_edges"
+    },
+    {
+      "id": 5,
+      "name": "BottomCavity",
+      "suppressed": false,
+      "param_names": [
+        "d9",
+        "d10",
+        "d11"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "in_cy",
+        "wall_z + (half_h - wall_z + 2 mm) / 2"
+      ],
+      "length": "in_w",
+      "width": "in_l",
+      "height": "half_h - wall_z + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 6,
+      "name": "TopCavity",
+      "suppressed": false,
+      "param_names": [
+        "d12",
+        "d13",
+        "d14"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "in_cy",
+        "body_h - wall_z - (half_h - wall_z + 2 mm) / 2"
+      ],
+      "length": "in_w",
+      "width": "in_l",
+      "height": "half_h - wall_z + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 7,
+      "name": "BottomObdGrooveSlot",
+      "suppressed": false,
+      "param_names": [
+        "d15",
+        "d16",
+        "d17"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "-body_l / 2 + wall_front / 2",
+        "half_h - obd_neck_h / 2 + (obd_neck_h / 2 + 2 mm) / 2"
+      ],
+      "length": "obd_neck_w",
+      "width": "wall_front + 4 mm",
+      "height": "obd_neck_h / 2 + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 8,
+      "name": "TopObdGrooveSlot",
+      "suppressed": false,
+      "param_names": [
+        "d18",
+        "d19",
+        "d20"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "-body_l / 2 + wall_front / 2",
+        "half_h + obd_neck_h / 2 - (obd_neck_h / 2 + 2 mm) / 2"
+      ],
+      "length": "obd_neck_w",
+      "width": "wall_front + 4 mm",
+      "height": "obd_neck_h / 2 + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 9,
+      "name": "BottomUsbCutout",
+      "suppressed": false,
+      "param_names": [
+        "d21",
+        "d22",
+        "d23"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "body_l / 2 - wall / 2",
+        "half_h - usb_h / 2 + (usb_h / 2 + 2 mm) / 2"
+      ],
+      "length": "usb_w",
+      "width": "wall + 4 mm",
+      "height": "usb_h / 2 + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 10,
+      "name": "TopUsbCutout",
+      "suppressed": false,
+      "param_names": [
+        "d24",
+        "d25",
+        "d26"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "body_l / 2 - wall / 2",
+        "half_h + usb_h / 2 - (usb_h / 2 + 2 mm) / 2"
+      ],
+      "length": "usb_w",
+      "width": "wall + 4 mm",
+      "height": "usb_h / 2 + 2 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 11,
+      "name": "XiaoPedestal",
+      "suppressed": false,
+      "param_names": [
+        "d27",
+        "d28",
+        "d29"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "body_l / 2 - wall - (xiao_l - 0.6 mm) / 2",
+        "wall_z - 0.8 mm + (half_h - 2.6 mm - wall_z + 0.8 mm) / 2"
+      ],
+      "length": "xiao_ped_w",
+      "width": "xiao_l + 0.6 mm",
+      "height": "half_h - 2.6 mm - wall_z + 0.8 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 12,
+      "name": "XiaoFrontStop",
+      "suppressed": false,
+      "param_names": [
+        "d30",
+        "d31",
+        "d32"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        0.0,
+        "body_l / 2 - wall - xiao_l - 0.75 mm",
+        "wall_z - 0.8 mm + (half_h - 0.4 mm - wall_z + 0.8 mm) / 2"
+      ],
+      "length": "xiao_ped_w",
+      "width": "2.5 mm",
+      "height": "half_h - 0.4 mm - wall_z + 0.8 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 13,
+      "name": "RightAlignTab",
+      "suppressed": false,
+      "param_names": [
+        "d33",
+        "d34",
+        "d35"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        "body_w / 2 - wall + 0.4 mm",
+        "(screw_y_rear + screw_y_front) / 2",
+        "half_h + 0.5 mm"
+      ],
+      "length": "1.2 mm",
+      "width": "screw_y_rear - screw_y_front - boss_od - 4 mm",
+      "height": "2.6 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 14,
+      "name": "LeftAlignTab",
+      "suppressed": false,
+      "param_names": [
+        "d36",
+        "d37",
+        "d38"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "box",
+      "corner": [
+        "-(body_w / 2 - wall + 0.4 mm)",
+        "(screw_y_rear + screw_y_front) / 2",
+        "half_h + 0.5 mm"
+      ],
+      "length": "1.2 mm",
+      "width": "screw_y_rear - screw_y_front - boss_od - 4 mm",
+      "height": "2.6 mm",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 15,
+      "name": "BossBottomRR",
+      "suppressed": false,
+      "param_names": [
+        "d39",
+        "d40"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "screw_x",
+        "screw_y_rear",
+        "wall_z - 0.8 mm"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(boss_od) / 2",
+      "height": "half_h - wall_z + 0.8 mm",
+      "operation": "join"
+    },
+    {
+      "id": 16,
+      "name": "BossBottomRL",
+      "suppressed": false,
+      "param_names": [
+        "d41",
+        "d42"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "-screw_x",
+        "screw_y_rear",
+        "wall_z - 0.8 mm"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(boss_od) / 2",
+      "height": "half_h - wall_z + 0.8 mm",
+      "operation": "join"
+    },
+    {
+      "id": 17,
+      "name": "BossBottomFR",
+      "suppressed": false,
+      "param_names": [
+        "d43",
+        "d44"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "screw_x",
+        "screw_y_front",
+        "wall_z - 0.8 mm"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(boss_od) / 2",
+      "height": "half_h - wall_z + 0.8 mm",
+      "operation": "join"
+    },
+    {
+      "id": 18,
+      "name": "BossBottomFL",
+      "suppressed": false,
+      "param_names": [
+        "d45",
+        "d46"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "-screw_x",
+        "screw_y_front",
+        "wall_z - 0.8 mm"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(boss_od) / 2",
+      "height": "half_h - wall_z + 0.8 mm",
+      "operation": "join"
+    },
+    {
+      "id": 19,
+      "name": "BossTopRR",
+      "suppressed": false,
+      "param_names": [
+        "d47",
+        "d48"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "screw_x",
+        "screw_y_rear",
+        "half_h"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(boss_od) / 2",
+      "height": "half_h - wall_z + 0.8 mm",
+      "operation": "join"
+    },
+    {
+      "id": 20,
+      "name": "BossTopRL",
+      "suppressed": false,
+      "param_names": [
+        "d49",
+        "d50"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "-screw_x",
+        "screw_y_rear",
+        "half_h"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(boss_od) / 2",
+      "height": "half_h - wall_z + 0.8 mm",
+      "operation": "join"
+    },
+    {
+      "id": 21,
+      "name": "BossTopFR",
+      "suppressed": false,
+      "param_names": [
+        "d51",
+        "d52"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "screw_x",
+        "screw_y_front",
+        "half_h"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(boss_od) / 2",
+      "height": "half_h - wall_z + 0.8 mm",
+      "operation": "join"
+    },
+    {
+      "id": 22,
+      "name": "BossTopFL",
+      "suppressed": false,
+      "param_names": [
+        "d53",
+        "d54"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "-screw_x",
+        "screw_y_front",
+        "half_h"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(boss_od) / 2",
+      "height": "half_h - wall_z + 0.8 mm",
+      "operation": "join"
+    },
+    {
+      "id": 23,
+      "name": "RightAlignNotch",
+      "suppressed": false,
+      "param_names": [
+        "d55",
+        "d56",
+        "d57"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "box",
+      "corner": [
+        "body_w / 2 - wall + 0.375 mm",
+        "(screw_y_rear + screw_y_front) / 2",
+        "half_h + 0.55 mm"
+      ],
+      "length": "1.75 mm",
+      "width": "screw_y_rear - screw_y_front - boss_od - 3.5 mm",
+      "height": "3.1 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 24,
+      "name": "LeftAlignNotch",
+      "suppressed": false,
+      "param_names": [
+        "d58",
+        "d59",
+        "d60"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "box",
+      "corner": [
+        "-(body_w / 2 - wall + 0.375 mm)",
+        "(screw_y_rear + screw_y_front) / 2",
+        "half_h + 0.55 mm"
+      ],
+      "length": "1.75 mm",
+      "width": "screw_y_rear - screw_y_front - boss_od - 3.5 mm",
+      "height": "3.1 mm",
+      "operation": "cut",
+      "centred": true
+    },
+    {
+      "id": 25,
+      "name": "PilotHoleRR",
+      "suppressed": false,
+      "param_names": [
+        "d61",
+        "d62"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "screw_x",
+        "screw_y_rear",
+        "wall_z + 0.6 mm"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(screw_pilot) / 2",
+      "height": "half_h - wall_z + 2 mm",
+      "operation": "cut"
+    },
+    {
+      "id": 26,
+      "name": "PilotHoleRL",
+      "suppressed": false,
+      "param_names": [
+        "d63",
+        "d64"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "-screw_x",
+        "screw_y_rear",
+        "wall_z + 0.6 mm"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(screw_pilot) / 2",
+      "height": "half_h - wall_z + 2 mm",
+      "operation": "cut"
+    },
+    {
+      "id": 27,
+      "name": "PilotHoleFR",
+      "suppressed": false,
+      "param_names": [
+        "d65",
+        "d66"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "screw_x",
+        "screw_y_front",
+        "wall_z + 0.6 mm"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(screw_pilot) / 2",
+      "height": "half_h - wall_z + 2 mm",
+      "operation": "cut"
+    },
+    {
+      "id": 28,
+      "name": "PilotHoleFL",
+      "suppressed": false,
+      "param_names": [
+        "d67",
+        "d68"
+      ],
+      "participants": [
+        "BottomShell"
+      ],
+      "type": "cylinder",
+      "base": [
+        "-screw_x",
+        "screw_y_front",
+        "wall_z + 0.6 mm"
+      ],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "(screw_pilot) / 2",
+      "height": "half_h - wall_z + 2 mm",
+      "operation": "cut"
+    },
+    {
+      "id": 29,
+      "name": "TopScrewHoleRR",
+      "suppressed": false,
+      "param_names": [
+        "d69",
+        "d70",
+        "d71",
+        "d72"
+      ],
+      "face_names": [
+        "F3:+z"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "hole",
+      "position": [21.6, 33.6, 26.0],
+      "at": [
+        "screw_x",
+        "screw_y_rear",
+        "body_h"
+      ],
+      "direction": [-0.0, 0.0, -1.0],
+      "diameter": "screw_clear",
+      "depth": "half_h + 1 mm",
+      "hole": {
+        "type": "countersink",
+        "cs_diameter": "screw_cs",
+        "cs_angle": "90 deg"
+      }
+    },
+    {
+      "id": 30,
+      "name": "TopScrewHoleRL",
+      "suppressed": false,
+      "param_names": [
+        "d73",
+        "d74",
+        "d75",
+        "d76"
+      ],
+      "face_names": [
+        "F3:+z"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "hole",
+      "position": [-21.6, 33.6, 26.0],
+      "at": [
+        "-screw_x",
+        "screw_y_rear",
+        "body_h"
+      ],
+      "direction": [-0.0, 0.0, -1.0],
+      "diameter": "screw_clear",
+      "depth": "half_h + 1 mm",
+      "hole": {
+        "type": "countersink",
+        "cs_diameter": "screw_cs",
+        "cs_angle": "90 deg"
+      }
+    },
+    {
+      "id": 31,
+      "name": "TopScrewHoleFR",
+      "suppressed": false,
+      "param_names": [
+        "d77",
+        "d78",
+        "d79",
+        "d80"
+      ],
+      "face_names": [
+        "F3:+z"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "hole",
+      "position": [21.6, -30.6, 26.0],
+      "at": [
+        "screw_x",
+        "screw_y_front",
+        "body_h"
+      ],
+      "direction": [-0.0, 0.0, -1.0],
+      "diameter": "screw_clear",
+      "depth": "half_h + 1 mm",
+      "hole": {
+        "type": "countersink",
+        "cs_diameter": "screw_cs",
+        "cs_angle": "90 deg"
+      }
+    },
+    {
+      "id": 32,
+      "name": "TopScrewHoleFL",
+      "suppressed": false,
+      "param_names": [
+        "d81",
+        "d82",
+        "d83",
+        "d84"
+      ],
+      "face_names": [
+        "F3:+z"
+      ],
+      "participants": [
+        "TopShell"
+      ],
+      "type": "hole",
+      "position": [-21.6, -30.6, 26.0],
+      "at": [
+        "-screw_x",
+        "screw_y_front",
+        "body_h"
+      ],
+      "direction": [-0.0, 0.0, -1.0],
+      "diameter": "screw_clear",
+      "depth": "half_h + 1 mm",
+      "hole": {
+        "type": "countersink",
+        "cs_diameter": "screw_cs",
+        "cs_angle": "90 deg"
+      }
+    }
+  ],
+  "next_id": 33,
+  "next_component_color_index": 0,
+  "favorites": [
+    "body_h",
+    "body_l",
+    "body_w",
+    "obd_neck_h",
+    "obd_neck_w",
+    "screw_pilot",
+    "usb_h",
+    "usb_w",
+    "wall",
+    "wall_front"
+  ]
+}
