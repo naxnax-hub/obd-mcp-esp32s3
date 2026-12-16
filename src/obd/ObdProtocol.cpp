@@ -240,33 +240,193 @@ bool ObdProtocol::scanEcuDtcs(uint32_t txId,
     return true;
 }
 
+bool ObdProtocol::scanToyotaKwpDtcs(uint32_t txId,
+                                    int16_t extTargetAddr,
+                                    const char* ecuName,
+                                    std::vector<DtcEntry>& outActive,
+                                    std::vector<DtcEntry>& outHistory,
+                                    EcuDtcStatus& outStatus) {
+    outStatus.ecuName = ecuName;
+    outStatus.txCanId = txId;
+    outStatus.rxCanId = txId + 0x08UL;
+    outStatus.responded = false;
+    outStatus.dtcCount = 0;
+
+    auto parseKwp53 = [&](const std::vector<uint8_t>& payload,
+                          uint32_t rxId,
+                          const char* category,
+                          std::vector<DtcEntry>& targetList) -> uint8_t {
+        if (payload.empty() || payload[0] != 0x53U) {
+            return 0;
+        }
+        if (payload.size() == 2 && payload[1] == 0x00U) {
+            return 0;
+        }
+        size_t idx = 1;
+        size_t maxPairs = (payload.size() - 1) / 2;
+        if (payload.size() >= 2 &&
+            payload.size() == (2U + 2U * static_cast<size_t>(payload[1]))) {
+            idx = 2;
+            maxPairs = payload[1];
+        }
+        uint8_t added = 0;
+        for (size_t i = 0; i < maxPairs && (idx + 1) < payload.size(); ++i, idx += 2) {
+            const uint16_t word =
+                (static_cast<uint16_t>(payload[idx]) << 8) | payload[idx + 1];
+            if (word == 0x0000U) {
+                continue;
+            }
+            DtcEntry entry;
+            entry.code = decodeDtcWord(word);
+            entry.category = category;
+            entry.ecuName = ecuName;
+            entry.rxCanId = rxId;
+            entry.rawWord = word;
+            targetList.push_back(entry);
+            ++added;
+        }
+        return added;
+    };
+
+    // 1. Prefer split Current (13 81) + History (13 82) when supported (Cluster, A/C, TPMS)
+    {
+        const uint8_t reqCur[2] = {0x13, 0x81};
+        const IsoTpResponse rCur =
+            isotp_.transceive(txId, txId + 0x08UL, reqCur, sizeof(reqCur), 450UL, extTargetAddr);
+        if (rCur.ok && !rCur.payload.empty() && rCur.payload[0] == 0x53U) {
+            outStatus.responded = true;
+            outStatus.rxCanId = rCur.rxCanId;
+            outStatus.protocol = "KWP 13 81/82";
+            outStatus.dtcCount += parseKwp53(rCur.payload, rCur.rxCanId, "active", outActive);
+            String rawCombined = "cur:" + bytesToHex(rCur.payload);
+
+            const uint8_t reqHist[2] = {0x13, 0x82};
+            const IsoTpResponse rHist =
+                isotp_.transceive(txId, txId + 0x08UL, reqHist, sizeof(reqHist), 450UL, extTargetAddr);
+            if (rHist.ok && !rHist.payload.empty() && rHist.payload[0] == 0x53U) {
+                outStatus.dtcCount += parseKwp53(rHist.payload, rHist.rxCanId, "history", outHistory);
+                rawCombined += " | hist:" + bytesToHex(rHist.payload);
+            }
+            outStatus.rawHex = rawCombined;
+            return true;
+        }
+    }
+
+    // 2. Fallback: Toyota combined Mode 13 80 / plain Mode 13 / KWP 18 02 FF 00 (e.g. ABS 0x7B0)
+    struct KwpAttempt {
+        const uint8_t bytes[4];
+        size_t len;
+        const char* label;
+    };
+    static constexpr KwpAttempt kAttempts[] = {
+        {{0x13, 0x80, 0x00, 0x00}, 2, "KWP 13 80"},
+        {{0x13, 0x00, 0x00, 0x00}, 1, "KWP 13"},
+        {{0x18, 0x02, 0xFF, 0x00}, 4, "KWP 18 02 FF 00"}
+    };
+
+    for (const auto& att : kAttempts) {
+        const IsoTpResponse resp =
+            isotp_.transceive(txId, txId + 0x08UL, att.bytes, att.len, 450UL, extTargetAddr);
+        if (!resp.ok || resp.payload.empty()) {
+            if (resp.negativeResponse) {
+                outStatus.rawHex = bytesToHex(resp.payload);
+                outStatus.protocol = att.label;
+            }
+            continue;
+        }
+
+        outStatus.responded = true;
+        outStatus.rxCanId = resp.rxCanId;
+        outStatus.protocol = att.label;
+        outStatus.rawHex = bytesToHex(resp.payload);
+
+        if (resp.payload[0] == 0x53U) {
+            outStatus.dtcCount += parseKwp53(resp.payload, resp.rxCanId, "active", outActive);
+            return true;
+        }
+        if (resp.payload[0] == 0x58U && resp.payload.size() >= 2) {
+            const uint8_t declaredCount = resp.payload[1];
+            size_t idx = 2;
+            for (uint8_t i = 0; i < declaredCount && (idx + 2) < resp.payload.size(); ++i, idx += 3) {
+                const uint16_t word =
+                    (static_cast<uint16_t>(resp.payload[idx]) << 8) | resp.payload[idx + 1];
+                if (word == 0x0000U) {
+                    continue;
+                }
+                DtcEntry entry;
+                entry.code = decodeDtcWord(word);
+                entry.category = "active";
+                entry.ecuName = ecuName;
+                entry.rxCanId = resp.rxCanId;
+                entry.rawWord = word;
+                outActive.push_back(entry);
+                ++outStatus.dtcCount;
+            }
+            return true;
+        }
+    }
+
+    return false;
+}
+
 DtcScanResult ObdProtocol::readDtcs() {
     DtcScanResult res;
     struct TargetEcu {
         uint32_t txId;
+        int16_t extAddr;
         const char* name;
     };
-    static constexpr TargetEcu kTargets[] = {
-        {0x7E0UL, "ECM"},
-        {0x7E2UL, "HV_ECU"}
+    static constexpr TargetEcu kObdTargets[] = {
+        {0x7E0UL, -1, "ECM"},
+        {0x7E2UL, -1, "HV_ECU"}
     };
 
-    for (const auto& ecu : kTargets) {
-        bool responded = false;
+    for (const auto& ecu : kObdTargets) {
+        EcuDtcStatus st;
+        st.ecuName = ecu.name;
+        st.txCanId = ecu.txId;
+        st.rxCanId = ecu.txId + 0x08UL;
+        st.protocol = "OBD-II 03/07";
+
+        const size_t beforeActive = res.activeDtcs.size();
+        const size_t beforePending = res.pendingDtcs.size();
         if (scanEcuDtcs(ecu.txId, ecu.name, 0x03, "active", res.activeDtcs)) {
-            responded = true;
+            st.responded = true;
         }
         if (scanEcuDtcs(ecu.txId, ecu.name, 0x07, "pending", res.pendingDtcs)) {
-            responded = true;
+            st.responded = true;
         }
-        if (responded) {
+        st.dtcCount = static_cast<uint8_t>(
+            (res.activeDtcs.size() - beforeActive) + (res.pendingDtcs.size() - beforePending));
+        if (st.responded) {
             ++res.ecusResponded;
         }
+        res.ecuStatuses.push_back(st);
+    }
+
+    // Chassis, Safety, Body & TPMS ECUs on 2017 Toyota Yaris Hybrid (KWP2000 Mode 0x13 81/82 / 13 80)
+    static constexpr TargetEcu kToyotaBodyTargets[] = {
+        {0x7B0UL, -1,   "ABS_VSC"},
+        {0x7C0UL, -1,   "CLUSTER"},
+        {0x7C4UL, -1,   "AC_HVAC"},
+        {0x780UL, -1,   "SRS_AIRBAG"},
+        {0x7A1UL, -1,   "EPS"},
+        {0x7D0UL, -1,   "TSS_CAMERA"},
+        {0x750UL, 0x2A, "TPMS"},
+        {0x750UL, 0x40, "MAIN_BODY"},
+        {0x750UL, 0x90, "ENTRY_START"}
+    };
+    for (const auto& ecu : kToyotaBodyTargets) {
+        EcuDtcStatus st;
+        if (scanToyotaKwpDtcs(ecu.txId, ecu.extAddr, ecu.name, res.activeDtcs, res.historyDtcs, st)) {
+            ++res.ecusResponded;
+        }
+        res.ecuStatuses.push_back(st);
     }
 
     res.ok = (res.ecusResponded > 0);
     if (!res.ok) {
-        res.error = "No ECU responded to Mode 0x03 / 0x07 DTC queries";
+        res.error = "No ECU responded to OBD-II (0x03/0x07) or Toyota KWP (0x13/0x18) DTC queries";
     }
     return res;
 }
@@ -489,6 +649,41 @@ YarisHybridStatus ObdProtocol::readYarisHybridStatus() {
         }
     }
 
+    // 11. Mode 0x21 PID 0x8E — HV Battery Cooling Fan Voltage (verified live XP130: raw * 20.0 / 255.0 V)
+    {
+        const uint8_t req[2] = {0x21, 0x8E};
+        const IsoTpResponse resp = isotp_.transceive(kHvTx, kHvRx, req, sizeof(req));
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 3 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x8E) {
+            st.hvFanRaw = resp.payload[2];
+            st.hvFanVoltageV = (static_cast<float>(resp.payload[2]) * 20.0f) / 255.0f;
+            st.hasHvFan = true;
+        }
+    }
+
+    // 12. Combination Meter (0x7C0 -> 0x7C8) — Fuel Level (21 29: A * 0.5 L) & Outside Temp (21 23: A - 20 C)
+    {
+        const uint8_t reqFuel[2] = {0x21, 0x29};
+        const IsoTpResponse resp = isotp_.transceive(0x7C0UL, 0x7C8UL, reqFuel, sizeof(reqFuel), 250UL);
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 3 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x29) {
+            st.fuelLevelL = static_cast<float>(resp.payload[2]) * 0.5f;
+            st.hasFuelLevel = true;
+        }
+    }
+    {
+        const uint8_t reqTemp[2] = {0x21, 0x23};
+        const IsoTpResponse resp = isotp_.transceive(0x7C0UL, 0x7C8UL, reqTemp, sizeof(reqTemp), 250UL);
+        st.totalIsoTpFrames += resp.framesReceived;
+        if (resp.ok && resp.payload.size() >= 3 &&
+            resp.payload[0] == 0x61 && resp.payload[1] == 0x23) {
+            st.outsideTempC = static_cast<float>(resp.payload[2]) - 20.0f;
+            st.hasOutsideTemp = true;
+        }
+    }
+
     st.ok = (st.hasBlockVoltages || st.hasSoc || st.hasInverterTemp || st.hasAux12V);
     if (!st.ok) {
         st.error = "HV ECU (0x7E2) did not respond to Mode 0x21/0x01 queries";
@@ -499,8 +694,9 @@ YarisHybridStatus ObdProtocol::readYarisHybridStatus() {
 IsoTpResponse ObdProtocol::queryIsoTpReadOnly(uint32_t txId,
                                               uint32_t expectedRxId,
                                               const std::vector<uint8_t>& payload,
-                                              uint32_t timeoutMs) {
-    return isotp_.transceive(txId, expectedRxId, payload.data(), payload.size(), timeoutMs);
+                                              uint32_t timeoutMs,
+                                              int16_t extTargetAddr) {
+    return isotp_.transceive(txId, expectedRxId, payload.data(), payload.size(), timeoutMs, extTargetAddr);
 }
 
 AbsSensorSnapshot ObdProtocol::readAbsSensors() {
@@ -520,10 +716,35 @@ AbsSensorSnapshot ObdProtocol::readAbsSensors() {
         }
     }
     {
+        // Verified live on 2017 Yaris Hybrid XP130:
+        //   [2] Brake Stroke Sensor 1 (A * 5/255 V), [3] Sensor 2 (inverted, A+B~255),
+        //   [4] Brake Accumulator Pressure (C * 5/255 V), [5] Master Cylinder Pressure PMC1 (D * 5/255 V)
+        const uint8_t req[2] = {0x21, 0x04};
+        const IsoTpResponse r = isotp_.transceive(kAbsTx, kAbsRx, req, sizeof(req), 600UL);
+        if (r.ok && r.payload.size() >= 6 && r.payload[0] == 0x61 && r.payload[1] == 0x04) {
+            snap.hasBrakeSensors = true;
+            snap.brakeStroke1V = (static_cast<float>(r.payload[2]) * 5.0f) / 255.0f;
+            snap.brakeStroke2V = (static_cast<float>(r.payload[3]) * 5.0f) / 255.0f;
+            snap.brakeAccumulatorV = (static_cast<float>(r.payload[4]) * 5.0f) / 255.0f;
+            snap.brakeMasterCylV = (static_cast<float>(r.payload[5]) * 5.0f) / 255.0f;
+            snap.pid04Hex = bytesToHex(r.payload);
+        }
+    }
+    {
+        // Verified live on 2017 Yaris Hybrid XP130:
+        //   [2] Yaw Rate (A - 128 deg/s),
+        //   [4..5] Steering Angle ((uint16 - 32768) * 0.1 deg, 1.5 deg resolution, +left / -right)
         const uint8_t req[2] = {0x21, 0x06};
         const IsoTpResponse r = isotp_.transceive(kAbsTx, kAbsRx, req, sizeof(req), 600UL);
         if (r.ok) {
             snap.pid06Hex = bytesToHex(r.payload);
+            if (r.payload.size() >= 6 && r.payload[0] == 0x61 && r.payload[1] == 0x06) {
+                snap.hasSteeringYaw = true;
+                snap.yawRateDps = static_cast<int16_t>(r.payload[2]) - 128;
+                const uint16_t steerRaw =
+                    (static_cast<uint16_t>(r.payload[4]) << 8) | r.payload[5];
+                snap.steeringAngleDeg = (static_cast<float>(static_cast<int32_t>(steerRaw) - 32768)) * 0.1f;
+            }
         }
     }
     {
@@ -534,7 +755,8 @@ AbsSensorSnapshot ObdProtocol::readAbsSensors() {
         }
     }
 
-    snap.ok = snap.hasWheelSpeeds || snap.pid06Hex.length() > 0 || snap.pid47Hex.length() > 0;
+    snap.ok = snap.hasWheelSpeeds || snap.hasBrakeSensors || snap.hasSteeringYaw ||
+              snap.pid06Hex.length() > 0 || snap.pid47Hex.length() > 0;
     if (!snap.ok) {
         snap.error = "ABS/VSC ECU (0x7B0) did not respond to Mode 0x21 sensor queries";
     }
@@ -622,7 +844,12 @@ WriteActionResult ObdProtocol::setHvBatteryFan(uint8_t speedStep) {
 
     res.ok = true;
 
-    // Immediately verify actual fan step via verified Read-Only PID 21 8E on 0x7E2
+    // On live hardware the HV battery blower takes ~0.5-1.0s to ramp voltage on 21 8E
+    if (!can_.isSimulationMode()) {
+        delay(650);
+    }
+
+    // Verify actual HV fan drive voltage via verified Read-Only PID 21 8E on 0x7E2
     const uint8_t fbReq[2] = {0x21, 0x8E};
     const IsoTpResponse fb = isotp_.transceive(kHvTx, kHvRx, fbReq, sizeof(fbReq), 500UL);
     if (fb.ok && fb.payload.size() >= 3 && fb.payload[0] == 0x61 && fb.payload[1] == 0x8E) {

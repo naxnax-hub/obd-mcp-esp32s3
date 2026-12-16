@@ -41,7 +41,7 @@ bool IsoTpTransport::matchesRxId(uint32_t txId,
     return actualRxId == defaultRxIdForTx(txId);
 }
 
-bool IsoTpTransport::sendFlowControl(uint32_t fcTxId, String* errOut) {
+bool IsoTpTransport::sendFlowControl(uint32_t fcTxId, int16_t extTargetAddr, String* errOut) {
     CanFrame fc;
     fc.id = fcTxId;
     fc.extended = false;
@@ -49,9 +49,13 @@ bool IsoTpTransport::sendFlowControl(uint32_t fcTxId, String* errOut) {
     fc.brs = false;
     fc.len = 8;
     std::memset(fc.data, kIsoTpPaddingByte, sizeof(fc.data));
-    fc.data[0] = 0x30;  // Flow Control: Continue To Send (CTS)
-    fc.data[1] = kIsoTpFcBlockSize;
-    fc.data[2] = kIsoTpFcStMinMs;
+    const size_t off = (extTargetAddr >= 0) ? 1U : 0U;
+    if (extTargetAddr >= 0) {
+        fc.data[0] = static_cast<uint8_t>(extTargetAddr & 0xFF);
+    }
+    fc.data[off + 0] = 0x30;  // Flow Control: Continue To Send (CTS)
+    fc.data[off + 1] = kIsoTpFcBlockSize;
+    fc.data[off + 2] = kIsoTpFcStMinMs;
     return can_.sendFrame(fc, errOut);
 }
 
@@ -59,7 +63,8 @@ IsoTpResponse IsoTpTransport::transceive(uint32_t txId,
                                          uint32_t expectedRxId,
                                          const uint8_t* reqPayload,
                                          size_t reqLen,
-                                         uint32_t timeoutMs) {
+                                         uint32_t timeoutMs,
+                                         int16_t extTargetAddr) {
     IsoTpResponse resp;
 
     if (reqPayload == nullptr || reqLen == 0) {
@@ -67,8 +72,10 @@ IsoTpResponse IsoTpTransport::transceive(uint32_t txId,
         return resp;
     }
 
-    const bool useFd = (can_.diagnostics().protocolMode == CanProtocolMode::CAN_FD_500K_2M);
-    const size_t maxSfPayload = useFd ? 62 : 7;
+    const bool useExtAddr = (extTargetAddr >= 0);
+    const size_t extOff = useExtAddr ? 1U : 0U;
+    const bool useFd = !useExtAddr && (can_.diagnostics().protocolMode == CanProtocolMode::CAN_FD_500K_2M);
+    const size_t maxSfPayload = useExtAddr ? 6U : (useFd ? 62U : 7U);
     if (reqLen > maxSfPayload) {
         resp.error = "Request payload exceeds ISO-TP Single Frame limit";
         return resp;
@@ -95,7 +102,12 @@ IsoTpResponse IsoTpTransport::transceive(uint32_t txId,
     tx.brs = tx.fd;
     std::memset(tx.data, kIsoTpPaddingByte, sizeof(tx.data));
 
-    if (reqLen <= 7) {
+    if (useExtAddr) {
+        tx.len = 8;
+        tx.data[0] = static_cast<uint8_t>(extTargetAddr & 0xFF);
+        tx.data[1] = static_cast<uint8_t>(reqLen & 0x0F);
+        std::memcpy(&tx.data[2], reqPayload, reqLen);
+    } else if (reqLen <= 7) {
         tx.len = 8;
         tx.data[0] = static_cast<uint8_t>(reqLen & 0x0F);
         std::memcpy(&tx.data[1], reqPayload, reqLen);
@@ -135,7 +147,10 @@ IsoTpResponse IsoTpTransport::transceive(uint32_t txId,
             continue;
         }
 
-        if (rx.extended || rx.len < 2) {
+        if (rx.extended || rx.len < static_cast<uint8_t>(2 + extOff)) {
+            continue;
+        }
+        if (useExtAddr && rx.data[0] != static_cast<uint8_t>(extTargetAddr & 0xFF)) {
             continue;
         }
 
@@ -144,16 +159,16 @@ IsoTpResponse IsoTpTransport::transceive(uint32_t txId,
                 continue;
             }
 
-            const uint8_t pciType = (rx.data[0] >> 4) & 0x0F;
+            const uint8_t pciType = (rx.data[extOff] >> 4) & 0x0F;
 
             if (pciType == 0x0) {
                 // Single Frame response
-                size_t sfLen = rx.data[0] & 0x0F;
-                size_t payloadOffset = 1;
+                size_t sfLen = rx.data[extOff] & 0x0F;
+                size_t payloadOffset = extOff + 1U;
                 if (sfLen == 0) {
-                    if (rx.len < 3) continue;
-                    sfLen = rx.data[1];
-                    payloadOffset = 2;
+                    if (rx.len < static_cast<uint8_t>(3 + extOff)) continue;
+                    sfLen = rx.data[extOff + 1U];
+                    payloadOffset = extOff + 2U;
                 }
                 if (sfLen == 0 || payloadOffset + sfLen > rx.len) {
                     continue;
@@ -189,9 +204,9 @@ IsoTpResponse IsoTpTransport::transceive(uint32_t txId,
             if (pciType == 0x1) {
                 // First Frame (FF) of multi-frame response
                 size_t totalLen =
-                    (static_cast<size_t>(rx.data[0] & 0x0F) << 8) | rx.data[1];
-                size_t dataOffset = 2;
-                if (totalLen == 0 && rx.len >= 6) {
+                    (static_cast<size_t>(rx.data[extOff] & 0x0F) << 8) | rx.data[extOff + 1U];
+                size_t dataOffset = extOff + 2U;
+                if (totalLen == 0 && !useExtAddr && rx.len >= 6) {
                     // ISO 15765-2:2016 32-bit FF length escape
                     totalLen = (static_cast<size_t>(rx.data[2]) << 24) |
                                (static_cast<size_t>(rx.data[3]) << 16) |
@@ -226,7 +241,7 @@ IsoTpResponse IsoTpTransport::transceive(uint32_t txId,
                 // Automatically send ISO-TP Flow Control (0x30 CTS) to physical ECU address
                 const uint32_t fcTxId = flowControlTxIdFor(txId, rx.id);
                 String fcErr;
-                if (!sendFlowControl(fcTxId, &fcErr)) {
+                if (!sendFlowControl(fcTxId, extTargetAddr, &fcErr)) {
                     resp.error = "Failed to send ISO-TP Flow Control: " + fcErr;
                     return resp;
                 }
@@ -242,12 +257,12 @@ IsoTpResponse IsoTpTransport::transceive(uint32_t txId,
             if (rx.id != activeRxId) {
                 continue;
             }
-            const uint8_t pciType = (rx.data[0] >> 4) & 0x0F;
+            const uint8_t pciType = (rx.data[extOff] >> 4) & 0x0F;
             if (pciType != 0x2) {
                 continue;
             }
 
-            const uint8_t sn = rx.data[0] & 0x0F;
+            const uint8_t sn = rx.data[extOff] & 0x0F;
             if (sn != expectedSn) {
                 resp.error = "ISO-TP CF sequence mismatch (expected " +
                              String(expectedSn) + ", got " + String(sn) + ")";
@@ -255,8 +270,10 @@ IsoTpResponse IsoTpTransport::transceive(uint32_t txId,
             }
 
             const size_t remaining = expectedTotalLen - resp.payload.size();
-            const size_t chunk = std::min(remaining, static_cast<size_t>(rx.len - 1));
-            resp.payload.insert(resp.payload.end(), rx.data + 1, rx.data + 1 + chunk);
+            const size_t chunk = std::min(remaining, static_cast<size_t>(rx.len - (extOff + 1U)));
+            resp.payload.insert(resp.payload.end(),
+                                rx.data + extOff + 1U,
+                                rx.data + extOff + 1U + chunk);
             ++resp.framesReceived;
             expectedSn = static_cast<uint8_t>((expectedSn + 1) & 0x0F);
             deadline = millis() + kIsoTpCfTimeoutMs;

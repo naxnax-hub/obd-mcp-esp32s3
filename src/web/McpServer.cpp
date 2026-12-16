@@ -359,6 +359,10 @@ void McpServer::handleToolsList(JsonObject result) {
         toProp["type"] = "integer";
         toProp["description"] = "Optional response timeout in milliseconds (50..3000, default 450)";
 
+        JsonObject extProp = props["ext_addr"].to<JsonObject>();
+        extProp["type"] = "string";
+        extProp["description"] = "Optional ISO-TP extended target sub-address byte in hex for 0x750 gateway (e.g. '0x2A' for TPMS, '0x40' for Body)";
+
         JsonArray req = t["inputSchema"]["required"].to<JsonArray>();
         req.add("tx_id");
         req.add("payload_hex");
@@ -614,7 +618,7 @@ bool McpServer::toolGetYarisHybridStatus(JsonObjectConst args, JsonDocument& out
     }
 
     if (st.hasBlockVoltages || st.hasBlockResistances || st.hasPackCurrent ||
-        st.hasPowerLimits || st.hasSocStats) {
+        st.hasPowerLimits || st.hasSocStats || st.hasHvFan) {
         JsonObject hv = out["hv_battery"].to<JsonObject>();
         if (st.hasBlockVoltages) {
             hv["pack_voltage_v"] = round2(st.packVoltageV);
@@ -657,6 +661,11 @@ bool McpServer::toolGetYarisHybridStatus(JsonObjectConst args, JsonDocument& out
             hv["soc_after_ig_on_percent"] = round2(st.socAfterIgOnPercent);
             hv["soc_max_percent"] = round2(st.socMaxPercent);
             hv["soc_min_percent"] = round2(st.socMinPercent);
+        }
+
+        if (st.hasHvFan) {
+            hv["cooling_fan_voltage_v"] = round2(st.hvFanVoltageV);
+            hv["cooling_fan_raw_21_8E"] = st.hvFanRaw;
         }
     }
 
@@ -701,6 +710,16 @@ bool McpServer::toolGetYarisHybridStatus(JsonObjectConst args, JsonDocument& out
 
     if (st.hasAux12V) {
         out["aux_12v_battery_v"] = round2(st.auxBattery12V);
+    }
+
+    if (st.hasFuelLevel || st.hasOutsideTemp) {
+        JsonObject veh = out["vehicle_body"].to<JsonObject>();
+        if (st.hasFuelLevel) {
+            veh["fuel_level_l"] = round2(st.fuelLevelL);
+        }
+        if (st.hasOutsideTemp) {
+            veh["outside_temp_c"] = round2(st.outsideTempC);
+        }
     }
 
     if (includeRaw) {
@@ -779,8 +798,25 @@ bool McpServer::toolReadDtcs(JsonDocument& out) {
 
     writeList(out["active_dtcs"].to<JsonArray>(), res.activeDtcs);
     writeList(out["pending_dtcs"].to<JsonArray>(), res.pendingDtcs);
+    writeList(out["history_dtcs"].to<JsonArray>(), res.historyDtcs);
     out["active_count"] = res.activeDtcs.size();
     out["pending_count"] = res.pendingDtcs.size();
+    out["history_count"] = res.historyDtcs.size();
+
+    JsonArray ecuArr = out["ecu_statuses"].to<JsonArray>();
+    for (const auto& es : res.ecuStatuses) {
+        JsonObject eObj = ecuArr.add<JsonObject>();
+        eObj["ecu"] = es.ecuName;
+        char txBuf[8];
+        std::snprintf(txBuf, sizeof(txBuf), "0x%03lX", static_cast<unsigned long>(es.txCanId));
+        eObj["tx_id"] = txBuf;
+        eObj["responded"] = es.responded;
+        eObj["protocol"] = es.protocol;
+        eObj["dtc_count"] = es.dtcCount;
+        if (es.rawHex.length() > 0) {
+            eObj["raw_hex"] = es.rawHex;
+        }
+    }
 
     if (!res.ok) {
         out["error"] = res.error;
@@ -821,6 +857,17 @@ bool McpServer::toolQueryIsoTpReadOnly(JsonObjectConst args, JsonDocument& out) 
         if (timeoutMs > 3000UL) timeoutMs = 3000UL;
     }
 
+    int16_t extAddr = -1;
+    if (!args["ext_addr"].isNull()) {
+        uint32_t extVal = 0;
+        if (!parseUintOrHex(args["ext_addr"], extVal) || extVal > 0xFFUL) {
+            out["ok"] = false;
+            out["error"] = "Invalid 'ext_addr': expected single hex byte (e.g. '0x2A' or '0x40')";
+            return false;
+        }
+        extAddr = static_cast<int16_t>(extVal);
+    }
+
     // Defense-in-depth: even while Stage 2 WRITE_ARMED is active, query_isotp_readonly
     // MUST NEVER transmit non-read service IDs (writes must use dedicated Stage 2 tools).
     if (safety_.currentMode() == SecurityMode::WRITE_ARMED &&
@@ -837,7 +884,7 @@ bool McpServer::toolQueryIsoTpReadOnly(JsonObjectConst args, JsonDocument& out) 
         return false;
     }
 
-    const IsoTpResponse resp = obd_.queryIsoTpReadOnly(txId, rxId, reqBytes, timeoutMs);
+    const IsoTpResponse resp = obd_.queryIsoTpReadOnly(txId, rxId, reqBytes, timeoutMs, extAddr);
 
     char txHex[8];
     char rxHex[8];
@@ -984,7 +1031,8 @@ bool McpServer::toolSetHvBatteryFan(JsonObjectConst args, JsonDocument& out) {
     populateWriteActionJson(r, out);
     out["requested_speed_step"] = speedStep;
     if (r.hasReadbackValue) {
-        out["actual_fan_step_21_8E"] = r.readbackValue;
+        out["hv_fan_raw_21_8E"] = r.readbackValue;
+        out["hv_fan_voltage_v"] = round2((static_cast<float>(r.readbackValue) * 20.0f) / 255.0f);
     }
     if (r.ok) {
         out["note"] = (speedStep == 0)
@@ -1009,11 +1057,24 @@ bool McpServer::toolCalibrateAbsZeroPoint(JsonObjectConst args, JsonDocument& ou
             return false;
         }
         if (snap.hasWheelSpeeds) {
-            JsonArray ws = out["wheel_speeds_raw"].to<JsonArray>();
+            JsonArray ws = out["wheel_speeds_kmh"].to<JsonArray>();
             for (int i = 0; i < 4; ++i) {
                 ws.add(snap.wheelSpeedsRaw[i]);
             }
             out["pid_21_03_hex"] = snap.pid03Hex;
+        }
+        if (snap.hasSteeringYaw) {
+            out["steering_angle_deg"] = round2(snap.steeringAngleDeg);
+            out["yaw_rate_dps"] = snap.yawRateDps;
+        }
+        if (snap.hasBrakeSensors) {
+            JsonObject brk = out["brake_system"].to<JsonObject>();
+            brk["pedal_stroke_1_v"] = round2(snap.brakeStroke1V);
+            brk["pedal_stroke_2_v"] = round2(snap.brakeStroke2V);
+            brk["stroke_sum_v"] = round2(snap.brakeStroke1V + snap.brakeStroke2V);
+            brk["accumulator_v"] = round2(snap.brakeAccumulatorV);
+            brk["master_cylinder_v"] = round2(snap.brakeMasterCylV);
+            out["pid_21_04_hex"] = snap.pid04Hex;
         }
         if (snap.pid06Hex.length() > 0) {
             out["pid_21_06_yaw_g_hex"] = snap.pid06Hex;

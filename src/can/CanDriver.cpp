@@ -244,8 +244,14 @@ bool CanDriver::initAcanController(CanProtocolMode mode) {
     settings.mDriverTransmitFIFOSize = 16;
     settings.mDriverReceiveFIFOSize = 32;
 
+    ACAN2517FDFilters filters;
+    // Hardware acceptance filter in MCP2518FD silicon: accept only 11-bit diagnostic
+    // IDs 0x700..0x7FF (covers 0x758, 0x7B8, 0x7C8, 0x7CC, 0x7E8..0x7EF) so 500+ Hz
+    // powertrain broadcast frames never flood the RX FIFO or lock INT low on live cars.
+    filters.appendFilter(kStandard, 0x700UL, 0x700UL, nullptr);
+
     s_activeCanInstance = &can_;
-    const uint32_t err = can_.begin(settings, &CanDriver::isrTrampoline);
+    const uint32_t err = can_.begin(settings, &CanDriver::isrTrampoline, filters);
     diag_.acanErrorCode = err;
 
     if (err != 0) {
@@ -284,6 +290,10 @@ void CanDriver::flushRx() {
         simulator_->clearRxQueue();
     }
     if (diag_.canInitialized) {
+        if (digitalRead(kPinCanInt) == LOW && can_.mISRSemaphore != nullptr) {
+            xSemaphoreGive(can_.mISRSemaphore);
+            delay(1);
+        }
         CANFDMessage discard;
         while (can_.receive(discard)) {
             // drain stale frames
@@ -341,6 +351,10 @@ bool CanDriver::sendFrame(const CanFrame& frame, String* blockOrErrorOut) {
         std::memcpy(msg.data, frame.data, msg.len);
     }
 
+    if (digitalRead(kPinCanInt) == LOW && can_.mISRSemaphore != nullptr) {
+        xSemaphoreGive(can_.mISRSemaphore);
+    }
+
     const bool ok = can_.tryToSend(msg);
     if (ok) {
         ++diag_.txCount;
@@ -364,6 +378,11 @@ bool CanDriver::receiveFrame(CanFrame& outFrame) {
 
     if (!diag_.canInitialized) {
         return false;
+    }
+
+    // Watchdog against missed FALLING edge on active-low MCP2518FD INT pin
+    if (digitalRead(kPinCanInt) == LOW && can_.mISRSemaphore != nullptr) {
+        xSemaphoreGive(can_.mISRSemaphore);
     }
 
     CANFDMessage msg;

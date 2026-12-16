@@ -31,10 +31,22 @@ struct DtcEntry {
     uint16_t rawWord = 0;
 };
 
+struct EcuDtcStatus {
+    String ecuName;
+    uint32_t txCanId = 0;
+    uint32_t rxCanId = 0;
+    bool responded = false;
+    String protocol;    // "OBD-II 03/07" or "KWP 13/18"
+    String rawHex;
+    uint8_t dtcCount = 0;
+};
+
 struct DtcScanResult {
     bool ok = false;
     std::vector<DtcEntry> activeDtcs;
     std::vector<DtcEntry> pendingDtcs;
+    std::vector<DtcEntry> historyDtcs;
+    std::vector<EcuDtcStatus> ecuStatuses;
     uint8_t ecusResponded = 0;
     String error;
 };
@@ -57,9 +69,18 @@ struct WriteActionResult {
 struct AbsSensorSnapshot {
     bool ok = false;
     bool hasWheelSpeeds = false;
-    uint8_t wheelSpeedsRaw[4] = {};  // 0x7B0 21 03
+    uint8_t wheelSpeedsRaw[4] = {};  // 0x7B0 21 03 (FL, FR, RL, RR in km/h)
+    bool hasBrakeSensors = false;
+    float brakeStroke1V = 0.0f;      // 0x7B0 21 04 byte A * 5.0 / 255
+    float brakeStroke2V = 0.0f;      // 0x7B0 21 04 byte B * 5.0 / 255 (complementary: V1+V2~5V)
+    float brakeAccumulatorV = 0.0f;  // 0x7B0 21 04 byte C * 5.0 / 255
+    float brakeMasterCylV = 0.0f;    // 0x7B0 21 04 byte D * 5.0 / 255
+    bool hasSteeringYaw = false;
+    float steeringAngleDeg = 0.0f;   // 0x7B0 21 06 [C,D]: (uint16 - 32768) * 0.1 deg (+left/-right)
+    int16_t yawRateDps = 0;          // 0x7B0 21 06 [A]: A - 128 deg/s
     String pid03Hex;
-    String pid06Hex;                 // 0x7B0 21 06 (yaw / G sensors)
+    String pid04Hex;                 // 0x7B0 21 04 (ECB brake sensors)
+    String pid06Hex;                 // 0x7B0 21 06 (yaw / steering angle)
     String pid47Hex;                 // 0x7B0 21 47 (steering / yaw bank)
     String error;
 };
@@ -124,6 +145,16 @@ struct YarisHybridStatus {
     bool hasAux12V = false;
     float auxBattery12V = 0.0f;          // Mode 01 PID 42 on 0x7E2 (fallback 21 75 / 1000)
 
+    bool hasHvFan = false;
+    uint8_t hvFanRaw = 0;                // Mode 21 PID 8E on 0x7E2
+    float hvFanVoltageV = 0.0f;          // Verified live XP130: raw * 20.0 / 255.0 V
+
+    bool hasFuelLevel = false;
+    float fuelLevelL = 0.0f;             // Verified live 0x7C0 21 29: raw * 0.5 L
+
+    bool hasOutsideTemp = false;
+    float outsideTempC = 0.0f;           // Verified live 0x7C0 21 23: raw - 20 C
+
     uint16_t totalIsoTpFrames = 0;
     String error;
 };
@@ -148,7 +179,8 @@ public:
     IsoTpResponse queryIsoTpReadOnly(uint32_t txId,
                                      uint32_t expectedRxId,
                                      const std::vector<uint8_t>& payload,
-                                     uint32_t timeoutMs = kIsoTpDefaultTimeoutMs);
+                                     uint32_t timeoutMs = kIsoTpDefaultTimeoutMs,
+                                     int16_t extTargetAddr = -1);
 
     // Read-Only ABS/VSC sensor snapshot (0x7B0 -> 0x7B8) for pre/post calibration checks
     AbsSensorSnapshot readAbsSensors();
@@ -173,6 +205,12 @@ private:
                      uint8_t mode,
                      const char* category,
                      std::vector<DtcEntry>& outList);
+    bool scanToyotaKwpDtcs(uint32_t txId,
+                           int16_t extTargetAddr,
+                           const char* ecuName,
+                           std::vector<DtcEntry>& outActive,
+                           std::vector<DtcEntry>& outHistory,
+                           EcuDtcStatus& outStatus);
 
     IsoTpTransport& isotp_;
     const CanDriver& can_;

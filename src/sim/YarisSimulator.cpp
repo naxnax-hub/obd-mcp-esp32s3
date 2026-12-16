@@ -53,6 +53,31 @@ void YarisSimulator::onTxFrame(const CanFrame& frame) {
         return;
     }
 
+    // Toyota Extended-Address Gateway (0x750 -> 0x758, e.g. sub 0x2A = TPMS)
+    if (frame.id == 0x750UL && frame.len >= 3) {
+        const uint8_t subAddr = frame.data[0];
+        const uint8_t extPci = (frame.data[1] >> 4) & 0x0F;
+        if (subAddr == 0x2AU && extPci == 0x0) {
+            const uint8_t sfLen = frame.data[1] & 0x0F;
+            if (sfLen >= 1 && sfLen <= 6 && frame.len >= static_cast<uint8_t>(sfLen + 2) &&
+                frame.data[2] == 0x13U) {
+                CanFrame resp;
+                resp.id = 0x758UL;
+                resp.extended = false;
+                resp.fd = false;
+                resp.brs = false;
+                resp.len = 8;
+                std::memset(resp.data, kIsoTpPaddingByte, sizeof(resp.data));
+                resp.data[0] = 0x2AU;
+                resp.data[1] = 0x02U;
+                resp.data[2] = 0x53U;
+                resp.data[3] = 0x00U;
+                rxQueue_.push_back(resp);
+            }
+        }
+        return;
+    }
+
     const uint8_t pciType = (frame.data[0] >> 4) & 0x0F;
     if (pciType == 0x0) {
         const uint8_t sfLen = frame.data[0] & 0x0F;
@@ -226,6 +251,16 @@ void YarisSimulator::handleSingleFrameRequest(uint32_t txId, const uint8_t* payl
     // OBD-II Mode 0x0A (Permanent DTCs)
     if (sid == 0x0A) {
         enqueueIsoTpResponse(txId, rxId, {0x4A, 0x00});
+        return;
+    }
+
+    // Toyota KWP2000 Mode 0x13 / 0x18 (Chassis & Body DTCs on ABS / Cluster / A/C)
+    if (sid == 0x13) {
+        enqueueIsoTpResponse(txId, rxId, {0x53, 0x00});
+        return;
+    }
+    if (sid == 0x18) {
+        enqueueIsoTpResponse(txId, rxId, {0x58, 0x00});
         return;
     }
 
@@ -505,8 +540,11 @@ std::vector<uint8_t> YarisSimulator::buildToyotaMode21Response(uint32_t targetTx
         }
 
         if (pid == 0x8E) {
-            // HV Battery Cooling Fan actual speed step (0..6, live-verified PID 21 8E)
-            return {0x61, 0x8E, simHvFanStep_};
+            // HV Battery Cooling Fan Voltage (verified live XP130: raw * 20.0 / 255.0 V)
+            // Step 0=0V, Step 4=0x7F (~9.96V), Step 6=0xA2 (~12.71V)
+            static constexpr uint8_t kSimFanVoltRaw[7] = {0x00, 0x30, 0x4A, 0x64, 0x7F, 0x91, 0xA2};
+            const uint8_t idx = (simHvFanStep_ <= 6U) ? simHvFanStep_ : 0U;
+            return {0x61, 0x8E, kSimFanVoltRaw[idx]};
         }
 
         if (pid == 0x98) {
@@ -533,20 +571,28 @@ std::vector<uint8_t> YarisSimulator::buildToyotaMode21Response(uint32_t targetTx
         if (pid == 0x03) {
             return {0x61, 0x03, 0x00, 0x00, 0x00, 0x00};  // 4 wheel speeds = 0 km/h
         }
+        if (pid == 0x04) {
+            return {0x61, 0x04, 0x2E, 0xD1, 0xA9, 0x19};  // ECB brake stroke, accumulator, PMC1
+        }
         if (pid == 0x06) {
-            return {0x61, 0x06, 0x80, 0x80, 0x7F, 0xD3};  // Yaw rate & G-sensors centered
+            return {0x61, 0x06, 0x80, 0x80, 0x80, 0x00};  // Yaw=0 dps, Steering=0.0 deg
         }
         if (pid == 0x47) {
-            return {0x61, 0x47, 0x00, 0xFE, 0x80, 0x7F, 0xD3};  // Steering/yaw sensor bank
+            return {0x61, 0x47, 0x00, 0x00, 0x80, 0x80, 0x00};  // Steering/yaw sensor bank
         }
         if (pid == 0x01) {
             return {0x61, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
         }
     }
 
-    // Combination Meter (0x7C0 -> 0x7C8)
-    if (targetTxId == 0x7C0UL && pid == 0x29) {
-        return {0x61, 0x29, 0x44, 0x00};  // Fuel gauge level & cluster status
+    // Combination Meter (0x7C0 -> 0x7C8) — verified live XP130
+    if (targetTxId == 0x7C0UL) {
+        if (pid == 0x29) {
+            return {0x61, 0x29, 0x19};  // 12.5 L (0.5 L/LSB)
+        }
+        if (pid == 0x23) {
+            return {0x61, 0x23, 0x21};  // 13.0 C (A - 20 C)
+        }
     }
 
     supported = false;

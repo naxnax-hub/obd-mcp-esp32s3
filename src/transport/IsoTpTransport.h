@@ -43,16 +43,18 @@ public:
     // Derive physical ECU TX ID for Flow Control when responding to rxId
     static uint32_t flowControlTxIdFor(uint32_t requestTxId, uint32_t respondingRxId);
 
-    // Execute a synchronous Single-Frame request and assemble SF or FF+CF response
+    // Execute a synchronous Single-Frame request and assemble SF or FF+CF response.
+    // Set extTargetAddr >= 0 (0x00..0xFF) for ISO 15765-2 Extended Addressing (e.g. Toyota 0x750 sub 0x2A).
     IsoTpResponse transceive(uint32_t txId,
                              uint32_t expectedRxId,
                              const uint8_t* reqPayload,
                              size_t reqLen,
-                             uint32_t timeoutMs = kIsoTpDefaultTimeoutMs);
+                             uint32_t timeoutMs = kIsoTpDefaultTimeoutMs,
+                             int16_t extTargetAddr = -1);
 
 private:
     bool matchesRxId(uint32_t txId, uint32_t expectedRxId, uint32_t actualRxId) const;
-    bool sendFlowControl(uint32_t fcTxId, String* errOut);
+    bool sendFlowControl(uint32_t fcTxId, int16_t extTargetAddr, String* errOut);
 
     CanDriver& can_;
     SafetyPolicy& safety_;

@@ -26,9 +26,13 @@ bool SafetyPolicy::isAllowedPhysicalTxId(uint32_t canId) {
         return true;
     }
     switch (canId) {
+        case 0x750UL:  // Toyota Extended-Address Gateway (strict READ_ONLY: 0x2A TPMS, 0x40 Body, 0x90 Entry)
+        case 0x780UL:  // Toyota SRS Airbag (strict READ_ONLY)
+        case 0x7A1UL:  // Toyota EMPS Electric Power Steering (strict READ_ONLY)
         case 0x7B0UL:  // Toyota ABS / VSC / Traction
         case 0x7C0UL:  // Toyota Combination Meter
-        case 0x7C4UL:  // Toyota A/C / Body Gateway
+        case 0x7C4UL:  // Toyota A/C / HVAC
+        case 0x7D0UL:  // Toyota Safety Sense Forward Recognition Camera / PCS (strict READ_ONLY)
             return true;
         default:
             return false;
@@ -47,6 +51,8 @@ bool SafetyPolicy::isAllowedReadService(uint8_t serviceId) {
         case 0x07:  // OBD-II Pending DTCs
         case 0x09:  // OBD-II Vehicle Information
         case 0x0A:  // OBD-II Permanent DTCs
+        case 0x13:  // KWP2000 ReadDiagnosticTroubleCodes (Toyota chassis/body DTCs)
+        case 0x18:  // KWP2000 ReadDiagnosticTroubleCodesByStatus (Toyota DTCs)
         case 0x19:  // UDS ReadDTCInformation
         case 0x21:  // Toyota Enhanced ReadDataByLocalIdentifier
         case 0x22:  // UDS ReadDataByIdentifier
@@ -109,6 +115,12 @@ SafetyDecision SafetyPolicy::validateIsoTpRequest(uint32_t txId,
     if (payload == nullptr || len == 0) {
         return reject("Empty ISO-TP payload");
     }
+    if (txId == 0x750UL || txId == 0x780UL || txId == 0x7A1UL || txId == 0x7D0UL) {
+        if (isAllowedReadService(payload[0])) {
+            return SafetyDecision{true, "Allowed Read-Only service on safety/body ECU"};
+        }
+        return reject("Safety/body ECU (0x750/0x780/0x7A1/0x7D0) is strictly Read-Only");
+    }
     return authorizeService(txId, payload[0]);
 }
 
@@ -125,6 +137,37 @@ SafetyDecision SafetyPolicy::validateCanTxFrame(uint32_t txId,
     }
     if (data == nullptr || len < 2) {
         return reject("CAN frame too short to inspect ISO-TP PCI");
+    }
+
+    // Toyota Extended-Address Gateway (0x750): byte 0 = target ECU sub-address, byte 1 = ISO-TP PCI.
+    // Strictly Read-Only (0x2A = TPMS, 0x40 = Main Body) + ISO-TP Flow Control for multi-frame RX.
+    if (txId == 0x750UL) {
+        if (len < 3) {
+            return reject("Extended-address frame on 0x750 too short");
+        }
+        const uint8_t subAddr = data[0];
+        if (subAddr != 0x2AU && subAddr != 0x40U && subAddr != 0x90U) {
+            return reject("Sub-address on 0x750 not in Read-Only whitelist (0x2A TPMS, 0x40 Body, 0x90 Entry)");
+        }
+        const uint8_t extPci = (data[1] >> 4) & 0x0F;
+        if (extPci == 0x0) {
+            const uint8_t sfLen = data[1] & 0x0F;
+            if (sfLen < 1 || sfLen > 6 || len < static_cast<uint8_t>(sfLen + 2)) {
+                return reject("Malformed extended-address Single Frame on 0x750");
+            }
+            if (isAllowedReadService(data[2])) {
+                return SafetyDecision{true, "Allowed Read-Only extended-address SF on 0x750"};
+            }
+            return reject("Non-read service blocked on Toyota gateway 0x750");
+        }
+        if (extPci == 0x3) {
+            const uint8_t flowStatus = data[1] & 0x0F;
+            if (flowStatus <= 0x02 && len >= 4) {
+                return SafetyDecision{true, "Allowed extended-address ISO-TP Flow Control on 0x750"};
+            }
+            return reject("Malformed extended-address Flow Control on 0x750");
+        }
+        return reject("Only Read-Only SF and Flow Control allowed on Toyota gateway 0x750");
     }
 
     const uint8_t pciType = (data[0] >> 4) & 0x0F;

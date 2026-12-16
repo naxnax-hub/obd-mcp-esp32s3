@@ -9,7 +9,7 @@ namespace obd_mcp {
 // Firmware & MCP Server Identity
 // =============================================================================
 constexpr const char* kFirmwareName        = "obd-mcp-adapter";
-constexpr const char* kFirmwareVersion     = "2.0.0-stage2";
+constexpr const char* kFirmwareVersion     = "2.2.0-stage2";
 constexpr const char* kMcpProtocolVersion  = "2025-03-26";
 constexpr const char* kDeviceModel         = "XIAO-ESP32S3 + MCP2518FD";
 

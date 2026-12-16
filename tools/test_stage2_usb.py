@@ -125,7 +125,7 @@ def run_suite(port):
 
     try:
         server_info = init["result"]["serverInfo"]
-        check(server_info.get("version") == "2.0.0-stage2",
+        check(server_info.get("version") == "2.2.0-stage2",
               "MCP initialize version", json.dumps(server_info))
         client.rpc("notifications/initialized", notify=True)
 
@@ -150,7 +150,7 @@ def run_suite(port):
         # 2. Adapter status
         err, st = client.call_tool("get_adapter_status")
         check(not err, "get_adapter_status succeeds")
-        check(st.get("version") == "2.0.0-stage2", "version == 2.0.0-stage2")
+        check(st.get("version") == "2.2.0-stage2", "version == 2.2.0-stage2")
         check(st.get("active_transport") == "USB_SERIAL_MCP", "active_transport == USB_SERIAL_MCP")
         check(st["spi"]["ok"] and st["spi"]["osc_ready"], "SPI & OSCRDY OK", st["spi"]["osc_register_0xE00"])
         check(st["can"]["initialized"] and st["can"]["rec"] == 0 and st["can"]["tec"] == 0,
@@ -204,12 +204,12 @@ def run_suite(port):
 
         # 7. Stage 2 procedures while ARMED
         err, fan4 = client.call_tool("set_hv_battery_fan", {"speed_step": 4})
-        check(not err and fan4.get("ok") is True and fan4.get("actual_fan_step_21_8E") == 4,
-              "set_hv_battery_fan(4) + 21 8E readback == 4")
+        check(not err and fan4.get("ok") is True and fan4.get("hv_fan_raw_21_8E") == 0x7F,
+              "set_hv_battery_fan(4) + 21 8E voltage ~9.96V (0x7F)", json.dumps(fan4))
 
         err, fan0 = client.call_tool("set_hv_battery_fan", {"speed_step": 0})
-        check(not err and fan0.get("ok") is True and fan0.get("actual_fan_step_21_8E") == 0,
-              "set_hv_battery_fan(0) + 21 8E readback == 0")
+        check(not err and fan0.get("ok") is True and fan0.get("hv_fan_raw_21_8E") == 0,
+              "set_hv_battery_fan(0) + 21 8E voltage == 0V", json.dumps(fan0))
 
         err, _ = client.call_tool("clear_dtcs", {"confirm": False})
         check(err, "clear_dtcs rejects confirm=false")
